@@ -6,7 +6,7 @@ import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { Menu, X, Sun, Moon, ArrowRight, User, LogOut, LayoutDashboard } from "lucide-react"
 import { useTheme } from "next-themes"
-import { getSupabaseBrowserClient } from "@/lib/supabase"
+import { isSignedIn as localIsSignedIn, onAuthChange, signOut as localSignOut } from "@/lib/local-auth"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -36,15 +36,8 @@ export function Navigation() {
 
   useEffect(() => {
     setMounted(true)
-    const supabase = getSupabaseBrowserClient()
-
-    supabase.auth.getSession().then(({ data }) => {
-      setIsSignedIn(!!data.session)
-    })
-
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      setIsSignedIn(!!session)
-    })
+    setIsSignedIn(localIsSignedIn())
+    const unsubscribeAuth = onAuthChange(setIsSignedIn)
 
     const handleClickOutside = (event: MouseEvent) => {
       const nav = document.getElementById("mobile-nav")
@@ -67,7 +60,7 @@ export function Navigation() {
 
     return () => {
       document.removeEventListener("mousedown", handleClickOutside)
-      sub.subscription.unsubscribe()
+      unsubscribeAuth()
     }
   }, [isMenuOpen])
 
@@ -164,10 +157,8 @@ export function Navigation() {
                       <LayoutDashboard className="mr-2 h-4 w-4" /> Dashboard
                     </DropdownMenuItem>
                     <DropdownMenuItem
-                      onClick={async () => {
-                        const supabase = getSupabaseBrowserClient()
-                        await fetch('/api/auth/signout', { method: 'POST' })
-                        await supabase.auth.signOut()
+                      onClick={() => {
+                        localSignOut()
                         window.location.href = "/"
                       }}
                     >

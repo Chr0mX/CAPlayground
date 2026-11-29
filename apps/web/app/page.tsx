@@ -163,7 +163,7 @@ export default async function HomePage() {
                   </p>
 
                   <div className="pt-2">
-                    <Link href="/projects" className="block w-full md:w-auto">
+                    <Link href="/signin?next=/projects" className="block w-full md:w-auto">
                       <Button size="lg" className="w-full md:w-auto h-14 px-8 text-lg min-w-[200px] bg-accent hover:bg-accent/90 text-white font-semibold shadow-lg shadow-accent/20">
                         Get Started <Send className="ml-2 h-5 w-5" />
                       </Button>
