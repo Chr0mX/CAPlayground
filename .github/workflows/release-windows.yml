@@ -18,7 +18,7 @@ jobs:
     runs-on: windows-latest
     env:
       NODE_VERSION: 20.18.1
-      TAG: ${{ github.event.inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || 'v0.3.1-local' }}
+      TAG: ${{ github.event.inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || 'v0.3.2-local' }}
     defaults:
       run:
         shell: pwsh
@@ -62,10 +62,11 @@ jobs:
           @(
             '@echo off'
             'cd /d "%~dp0"'
-            'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0CAPlayground.ps1"'
-            'pause'
+            'set PORT=3000'
+            'set HOSTNAME=127.0.0.1'
+            'start "" http://127.0.0.1:3000'
+            'node.exe server.js'
           ) | Set-Content -Encoding ascii "$out/CAPlayground.bat"
-          Copy-Item scripts/windows/CAPlayground.ps1 "$out/CAPlayground.ps1"
 
           Compress-Archive -Path $out -DestinationPath "dist/CAPlayground-$env:TAG-windows-x64.zip"
 
@@ -74,7 +75,7 @@ jobs:
           @(
             'Portable Windows build of CAPlayground with .tendies editing fixes (PR #1).'
             ''
-            '**Run:** unzip, double-click `CAPlayground.bat`; the app opens on this PC network IP at a random port (chosen once, saved in port.txt), so phones on the same Wi-Fi can open it too. Sign in with username `admin` and an empty password. Keep the window open while you use it.'
+            '**Run:** unzip, double-click `CAPlayground.bat`; the app opens at http://127.0.0.1:3000 (localhost, so projects use OPFS storage). Sign in with username `admin` and an empty password. Keep the window open while you use it.'
             ''
             '**Changes**'
             '- Imports .tendies made with tendies-wallpaper-skill (iOS 27 `<id>.Clownfish_Gyro.ca`) and iPhone Duo wallpapers.'
