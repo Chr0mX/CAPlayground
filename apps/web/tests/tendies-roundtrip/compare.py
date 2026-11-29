@@ -48,7 +48,9 @@ def caml_facts(text):
             continue
         if tag not in ("CALayer", "CATransformLayer", "CAEmitterLayer", "CAReplicatorLayer"):
             continue
-        for a in LAYER_ATTRS:
+        # CAPlayground nests a full-canvas "Root Layer" container under its own root; only its colour matters
+        attrs = ("backgroundColor",) if name == "Root Layer" else LAYER_ATTRS
+        for a in attrs:
             if a == "transform":
                 t = transform(el.get(a))
                 if t:

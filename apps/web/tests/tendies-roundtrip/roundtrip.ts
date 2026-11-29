@@ -65,7 +65,7 @@ async function main() {
       id: `test-${role}`, name: 'Root Layer', type: 'basic',
       position: { x: Math.round(width / 2), y: Math.round(height / 2) },
       size: { w: width, h: height },
-      backgroundColor: root?.backgroundColor ?? '#e5e7eb',
+      backgroundColor: root?.backgroundColor,
       geometryFlipped: tendies.project.geometryFlipped,
       children: layers,
     } as any;

@@ -1255,7 +1255,8 @@ function ProjectsContent() {
         type: 'basic',
         position: { x: Math.round(width / 2), y: Math.round(height / 2) },
         size: { w: width, h: height },
-        backgroundColor: root?.backgroundColor ?? '#e5e7eb',
+        // keep the original root colour; an invented default would paint Floating/Foreground opaque
+          backgroundColor: root?.backgroundColor,
         geometryFlipped: tendies.project.geometryFlipped,
         children: layers,
       } as any;
@@ -1400,7 +1401,8 @@ function ProjectsContent() {
           type: 'basic',
           position: { x: Math.round((width||0)/2), y: Math.round((height||0)/2) },
           size: { w: width||0, h: height||0 },
-          backgroundColor: root?.backgroundColor ?? '#e5e7eb',
+          // keep the original root colour; an invented default would paint Floating/Foreground opaque
+          backgroundColor: root?.backgroundColor,
           geometryFlipped: ((dual?.project.geometryFlipped) ?? (bundle?.project.geometryFlipped ?? 0)) as 0|1,
           children: layers,
         } as any;
@@ -1532,7 +1534,8 @@ function ProjectsContent() {
           type: 'basic',
           position: { x: Math.round(width/2), y: Math.round(height/2) },
           size: { w: width, h: height },
-          backgroundColor: root?.backgroundColor ?? '#e5e7eb',
+          // keep the original root colour; an invented default would paint Floating/Foreground opaque
+          backgroundColor: root?.backgroundColor,
           geometryFlipped: tendies.project.geometryFlipped,
           children: layers,
         } as any;
