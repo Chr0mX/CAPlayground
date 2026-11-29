@@ -554,6 +554,27 @@ export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
   if (!backgroundPath) backgroundPath = findCAPath('background');
   if (!wallpaperPath) wallpaperPath = findCAPath('wallpaper.ca');
 
+  // Fallback for bundles with arbitrary names (e.g. iOS 27 "<id>.Clownfish_Gyro.ca")
+  // whose Wallpaper.plist is binary and therefore not parsed above.
+  if (!floatingPath && !backgroundPath && !wallpaperPath) {
+    const caDirs: string[] = [];
+    for (const p of paths) {
+      const parts = p.split('/');
+      const idx = parts.findIndex(seg => seg.toLowerCase().endsWith('.ca'));
+      if (idx < 0) continue;
+      const dir = parts.slice(0, idx + 1).join('/') + '/';
+      const rest = parts.slice(idx + 1);
+      const isScene = rest.length === 1 && /^(index\.xml|.+\.caml)$/i.test(rest[0]) && rest[0].toLowerCase() !== 'assetmanifest.caml';
+      if (isScene && !caDirs.includes(dir)) caDirs.push(dir);
+    }
+    if (caDirs.length === 1) {
+      wallpaperPath = caDirs[0];
+    } else if (caDirs.length >= 2) {
+      backgroundPath = caDirs[0];
+      floatingPath = caDirs[1];
+    }
+  }
+
   if (!floatingPath && !backgroundPath && !wallpaperPath) {
     throw new Error('TENDIES_MISSING_CA_FILES: No floating.ca, background.ca, or wallpaper.ca found');
   }
