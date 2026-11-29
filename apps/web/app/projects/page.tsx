@@ -41,7 +41,7 @@ type TendiesBundle = {
   background?: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any };
   wallpaper?: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any };
 };
-import { ensureUniqueProjectName, createProject, updateProject, deleteProject, getProject, listFiles, listProjects, putBlobFile, putTextFile, isUsingOPFS } from "@/lib/storage";
+import { ensureUniqueProjectName, createProject, updateProject, deleteProject, getProject, listFiles, listProjects, putBlobFile, putTextFile, isUsingOPFS, getStorageStatus } from "@/lib/storage";
 import { blendModes } from "@/lib/blending";
 import {
   Select,
@@ -274,6 +274,7 @@ function ProjectsContent() {
   const searchParams = useSearchParams();
   const [projects, setProjects] = useState<Project[]>([]);
   const [storageFallback, setStorageFallback] = useState<boolean>(false);
+  const [storageInsecure, setStorageInsecure] = useState<boolean>(false);
 
   useEffect(() => {
     document.title = "CAPlayground - Projects";
@@ -355,8 +356,9 @@ function ProjectsContent() {
     (async () => {
       try {
         try {
-          const using = await isUsingOPFS();
-          setStorageFallback(!using);
+          const st = await getStorageStatus();
+          setStorageFallback(st !== 'available');
+          setStorageInsecure(st === 'insecure-context');
         } catch {}
 
         const ls = typeof window !== 'undefined' ? localStorage.getItem('caplayground-projects') : null;
@@ -1356,7 +1358,7 @@ function ProjectsContent() {
               <h1 className="font-sfpro text-3xl md:text-4xl font-bold">Your Projects</h1>
               {storageFallback && (
                 <span className="text-[10px] md:text-xs px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
-                  Storage: IndexedDB fallback
+                  {storageInsecure ? 'Storage: IndexedDB (HTTP network address)' : 'Storage: IndexedDB fallback'}
                 </span>
               )}
             </div>

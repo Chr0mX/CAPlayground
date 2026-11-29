@@ -18,7 +18,7 @@ jobs:
     runs-on: windows-latest
     env:
       NODE_VERSION: 20.18.1
-      TAG: ${{ github.event.inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || 'v0.3.2-local' }}
+      TAG: ${{ github.event.inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || 'v0.3.3-local' }}
     defaults:
       run:
         shell: pwsh
@@ -62,20 +62,43 @@ jobs:
           @(
             '@echo off'
             'cd /d "%~dp0"'
+            'setlocal enabledelayedexpansion'
             'set PORT=3000'
-            'set HOSTNAME=127.0.0.1'
-            'start "" http://127.0.0.1:3000'
+            'rem Listen on all interfaces so other devices on the LAN can connect (plain HTTP).'
+            'set HOSTNAME=0.0.0.0'
+            'echo CAPlayground on this PC:  http://127.0.0.1:%PORT%  (or http://localhost:%PORT%, separate project storage)'
+            'for /f "tokens=2 delims=:" %%a in (''ipconfig ^| findstr /c:"IPv4"'') do (set ip=%%a& echo On your network:          http://!ip: =!:%PORT%)'
+            'echo Sign in: admin with an empty password. Close this window to stop.'
+            'start "" http://127.0.0.1:%PORT%'
             'node.exe server.js'
           ) | Set-Content -Encoding ascii "$out/CAPlayground.bat"
 
           Compress-Archive -Path $out -DestinationPath "dist/CAPlayground-$env:TAG-windows-x64.zip"
+
+      - name: Startup check (0.0.0.0, localhost and LAN IP)
+        run: |
+          $dir = (Get-ChildItem dist -Directory | Select-Object -First 1).FullName
+          if (-not $dir) { Expand-Archive (Get-ChildItem dist/*.zip | Select-Object -First 1).FullName -DestinationPath smoke; $dir = (Get-ChildItem smoke -Directory | Select-Object -First 1).FullName }
+          $env:PORT = '3000'; $env:HOSTNAME = '0.0.0.0'
+          $p = Start-Process -FilePath "$dir/node.exe" -ArgumentList "server.js" -WorkingDirectory $dir -PassThru -NoNewWindow
+          Start-Sleep -Seconds 8
+          $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1).IPAddress
+          $fail = $false
+          foreach ($h in @('127.0.0.1', 'localhost', $ip)) {
+            foreach ($path in @('/', '/signin', '/projects', '/icon-light.png')) {
+              try { $r = Invoke-WebRequest "http://${h}:3000$path" -UseBasicParsing -TimeoutSec 20; Write-Host "$h$path -> $($r.StatusCode)" }
+              catch { Write-Host "$h$path FAILED: $($_.Exception.Message)"; $fail = $true }
+            }
+          }
+          Stop-Process -Id $p.Id -Force
+          if ($fail) { exit 1 }
 
       - name: Release notes
         run: |
           @(
             'Portable Windows build of CAPlayground with .tendies editing fixes (PR #1).'
             ''
-            '**Run:** unzip, double-click `CAPlayground.bat`; the app opens at http://127.0.0.1:3000 (localhost, so projects use OPFS storage). Sign in with username `admin` and an empty password. Keep the window open while you use it.'
+            '**Run:** unzip, double-click `CAPlayground.bat`; the app opens at http://127.0.0.1:3000 (same address as earlier releases, so existing projects stay visible) and is also reachable from your network at http://<this PC LAN IP>:3000 (the window lists the addresses). Localhost uses OPFS storage; LAN addresses use IndexedDB, and each address keeps its own projects. Sign in with username `admin` and an empty password. Keep the window open while you use it.'
             ''
             '**Changes**'
             '- Imports .tendies made with tendies-wallpaper-skill (iOS 27 `<id>.Clownfish_Gyro.ca`) and iPhone Duo wallpapers.'
@@ -85,6 +108,7 @@ jobs:
             '- Imported CAs no longer get an opaque grey root background.'
             ''
             '- Google Drive sync removed; local login (admin, empty password) replaces cloud sign-in.'
+            '- LAN access over plain HTTP: server listens on 0.0.0.0:3000. Storage detection now tells an insecure HTTP origin (IndexedDB used) apart from a browser without OPFS.'
             '- Mass import: copy .tendies files in Explorer and press Ctrl+V on the Projects page, drag them onto it, or multi-select in Import. Pasting a link opens Import from link.'
             ''
             "Built from ${{ github.sha }}."

@@ -1,4 +1,4 @@
-import { isOPFSSupported, ensureDir, writeText, writeBlob, readText, readFile, listDir, remove, exists } from './fs';
+import { getOPFSStatus, type OPFSStatus, ensureDir, writeText, writeBlob, readText, readFile, listDir, remove, exists } from './fs';
 import type { IDBProject, IDBFileRecord } from './idb';
 import * as idb from './idb';
 
@@ -9,11 +9,16 @@ const MIGRATION_FLAG = 'caplay_opfs_migrated_v1';
 export type StorageProject = IDBProject;
 export type StorageFileRecord = IDBFileRecord;
 
-let usingOPFS: boolean | null = null;
+// Backend is chosen once per page load. The promise (not the result) is cached so concurrent
+// first calls share one probe; separate probes racing on the same probe folder could disagree and
+// switch the backend mid-session.
+let statusPromise: Promise<OPFSStatus> | null = null;
+export function getStorageStatus(): Promise<OPFSStatus> {
+  if (!statusPromise) statusPromise = getOPFSStatus().catch(() => 'probe-failed' as OPFSStatus);
+  return statusPromise;
+}
 export async function isUsingOPFS(): Promise<boolean> {
-  if (usingOPFS !== null) return usingOPFS;
-  usingOPFS = await isOPFSSupported();
-  return usingOPFS;
+  return (await getStorageStatus()) === 'available';
 }
 
 // Background migratio
