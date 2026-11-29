@@ -68,10 +68,13 @@ jobs:
             'set HOSTNAME=0.0.0.0'
             'echo CAPlayground on this PC:  http://127.0.0.1:%PORT%  (or http://localhost:%PORT%, separate project storage)'
             'for /f "tokens=2 delims=:" %%a in (''ipconfig ^| findstr /c:"IPv4"'') do (set ip=%%a& echo On your network:          http://!ip: =!:%PORT%)'
-            'echo Sign in: admin with an empty password. Close this window to stop.'
+            'echo Sign in: admin with an empty password. Close this window or press Ctrl+C to stop the server.'
             'start "" http://127.0.0.1:%PORT%'
-            'node.exe server.js'
+            'title CAPlayground'
+            'node.exe launcher.js'
+            'endlocal'
           ) | Set-Content -Encoding ascii "$out/CAPlayground.bat"
+          Copy-Item scripts/windows/launcher.js "$out/launcher.js"
 
           Compress-Archive -Path $out -DestinationPath "dist/CAPlayground-$env:TAG-windows-x64.zip"
 
@@ -80,7 +83,7 @@ jobs:
           $dir = (Get-ChildItem dist -Directory | Select-Object -First 1).FullName
           if (-not $dir) { Expand-Archive (Get-ChildItem dist/*.zip | Select-Object -First 1).FullName -DestinationPath smoke; $dir = (Get-ChildItem smoke -Directory | Select-Object -First 1).FullName }
           $env:PORT = '3000'; $env:HOSTNAME = '0.0.0.0'
-          $p = Start-Process -FilePath "$dir/node.exe" -ArgumentList "server.js" -WorkingDirectory $dir -PassThru -NoNewWindow
+          $p = Start-Process -FilePath "$dir/node.exe" -ArgumentList "launcher.js" -WorkingDirectory $dir -PassThru -NoNewWindow
           Start-Sleep -Seconds 8
           $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1).IPAddress
           $fail = $false
@@ -90,7 +93,13 @@ jobs:
               catch { Write-Host "$h$path FAILED: $($_.Exception.Message)"; $fail = $true }
             }
           }
-          Stop-Process -Id $p.Id -Force
+          # A second launch must stop the leftover server from the same folder and take over the port.
+          $p2 = Start-Process -FilePath "$dir/node.exe" -ArgumentList "launcher.js" -WorkingDirectory $dir -PassThru -NoNewWindow
+          Start-Sleep -Seconds 10
+          if (Get-Process -Id $p.Id -ErrorAction SilentlyContinue) { Write-Host 'first server still running'; $fail = $true }
+          try { $r = Invoke-WebRequest "http://127.0.0.1:3000/" -UseBasicParsing -TimeoutSec 20; Write-Host "second launch -> $($r.StatusCode)" } catch { Write-Host "second launch FAILED"; $fail = $true }
+          Stop-Process -Id $p2.Id -Force -ErrorAction SilentlyContinue
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           if ($fail) { exit 1 }
 
       - name: Release notes
@@ -108,6 +117,7 @@ jobs:
             '- Imported CAs no longer get an opaque grey root background.'
             ''
             '- Google Drive sync removed; local login (admin, empty password) replaces cloud sign-in.'
+            '- Closing the CAPlayground window (or Ctrl+C) stops the server; a leftover server from the same folder is stopped on the next launch.'
             '- LAN access over plain HTTP: server listens on 0.0.0.0:3000. Storage detection now tells an insecure HTTP origin (IndexedDB used) apart from a browser without OPFS.'
             '- Mass import: copy .tendies files in Explorer and press Ctrl+V on the Projects page, drag them onto it, or multi-select in Import. Pasting a link opens Import from link.'
             ''
