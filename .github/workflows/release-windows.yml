@@ -1,0 +1,78 @@
+name: Release (Windows)
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (e.g. v0.1.0-clownfish)
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      NODE_VERSION: 20.18.1
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install
+        working-directory: apps/web
+        run: npm ci
+
+      - name: Enable standalone output (CI only)
+        working-directory: apps/web
+        run: |
+          $c = Get-Content next.config.mjs -Raw
+          $c = $c -replace 'const nextConfig = \{', "const nextConfig = {`n  output: 'standalone',"
+          Set-Content next.config.mjs $c
+
+      - name: Build
+        working-directory: apps/web
+        run: npm run build
+
+      - name: Package
+        run: |
+          $out = "dist/CAPlayground"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item -Recurse apps/web/.next/standalone/* $out
+          New-Item -ItemType Directory -Force "$out/.next" | Out-Null
+          Copy-Item -Recurse apps/web/.next/static "$out/.next/static"
+          if (Test-Path apps/web/public) { Copy-Item -Recurse apps/web/public "$out/public" }
+
+          $zip = "node-v$env:NODE_VERSION-win-x64.zip"
+          Invoke-WebRequest "https://nodejs.org/dist/v$env:NODE_VERSION/$zip" -OutFile $zip
+          Expand-Archive $zip -DestinationPath nodetmp
+          Copy-Item "nodetmp/node-v$env:NODE_VERSION-win-x64/node.exe" "$out/node.exe"
+
+          @(
+            '@echo off'
+            'cd /d "%~dp0"'
+            'set PORT=3000'
+            'set HOSTNAME=127.0.0.1'
+            'start "" http://127.0.0.1:3000'
+            'node.exe server.js'
+          ) | Set-Content -Encoding ascii "$out/CAPlayground.bat"
+
+          Compress-Archive -Path $out -DestinationPath "dist/CAPlayground-$env:TAG-windows-x64.zip"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$env:TAG" "dist/CAPlayground-$env:TAG-windows-x64.zip" `
+            --target "${{ github.sha }}" --title "CAPlayground $env:TAG (Windows)" `
+            --notes "Portable Windows build. Unzip, run CAPlayground.bat, the app opens at http://127.0.0.1:3000. Includes .tendies import fix for arbitrarily named CA bundles (iOS 27 Clownfish_Gyro.ca). Google Drive / sign-in features need server env vars and are not configured in this build."
