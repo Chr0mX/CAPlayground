@@ -18,7 +18,7 @@ jobs:
     runs-on: windows-latest
     env:
       NODE_VERSION: 20.18.1
-      TAG: ${{ github.event.inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || 'v0.3.3-local' }}
+      TAG: ${{ github.event.inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || 'v0.3.4-local' }}
     defaults:
       run:
         shell: pwsh
@@ -52,7 +52,7 @@ jobs:
           Copy-Item -Recurse apps/web/.next/standalone/* $out
           New-Item -ItemType Directory -Force "$out/.next" | Out-Null
           Copy-Item -Recurse apps/web/.next/static "$out/.next/static"
-          if (Test-Path apps/web/public) { Copy-Item -Recurse apps/web/public "$out/public" }
+          if (Test-Path apps/web/public) { New-Item -ItemType Directory -Force "$out/public" | Out-Null; Copy-Item -Recurse -Force apps/web/public/* "$out/public/" }
 
           $zip = "node-v$env:NODE_VERSION-win-x64.zip"
           Invoke-WebRequest "https://nodejs.org/dist/v$env:NODE_VERSION/$zip" -OutFile $zip
@@ -117,6 +117,7 @@ jobs:
             '- Imported CAs no longer get an opaque grey root background.'
             ''
             '- Google Drive sync removed; local login (admin, empty password) replaces cloud sign-in.'
+            '- Fixed packaging: static files (icons, templates, videos) were nested in public/public and returned 404.'
             '- Closing the CAPlayground window (or Ctrl+C) stops the server; a leftover server from the same folder is stopped on the next launch.'
             '- LAN access over plain HTTP: server listens on 0.0.0.0:3000. Storage detection now tells an insecure HTTP origin (IndexedDB used) apart from a browser without OPFS.'
             '- Mass import: copy .tendies files in Explorer and press Ctrl+V on the Projects page, drag them onto it, or multi-select in Import. Pasting a link opens Import from link.'
