@@ -3,6 +3,7 @@ name: Release (Windows)
 on:
   push:
     tags: ['v*']
+    branches: ['release/windows']
   workflow_dispatch:
     inputs:
       tag:
@@ -17,7 +18,7 @@ jobs:
     runs-on: windows-latest
     env:
       NODE_VERSION: 20.18.1
-      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      TAG: ${{ github.event.inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || 'v0.2.0-tendies' }}
     defaults:
       run:
         shell: pwsh
@@ -69,10 +70,29 @@ jobs:
 
           Compress-Archive -Path $out -DestinationPath "dist/CAPlayground-$env:TAG-windows-x64.zip"
 
+      - name: Release notes
+        run: |
+          @(
+            'Portable Windows build of CAPlayground with .tendies editing fixes (PR #1).'
+            ''
+            '**Run:** unzip, double-click `CAPlayground.bat`; the app opens at http://127.0.0.1:3000. Keep the window open while you use it.'
+            ''
+            '**Changes**'
+            '- Imports .tendies made with tendies-wallpaper-skill (iOS 27 `<id>.Clownfish_Gyro.ca`) and iPhone Duo wallpapers.'
+            '- Roles (Background / Floating / Foreground / single Wallpaper) are read from Wallpaper.plist, XML or binary.'
+            '- Foreground.ca can be edited; Background and Floating are drawn under it.'
+            '- Export puts edits back into the original package: Clownfish bundle name, binary plists and rendering configuration are kept.'
+            '- Imported CAs no longer get an opaque grey root background.'
+            ''
+            '**Not configured:** Google Drive sync and sign-in need server keys and do not work in this build.'
+            ''
+            "Built from ${{ github.sha }}."
+          ) | Set-Content -Encoding utf8 release-notes.md
+
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$env:TAG" "dist/CAPlayground-$env:TAG-windows-x64.zip" `
             --target "${{ github.sha }}" --title "CAPlayground $env:TAG (Windows)" `
-            --notes "Portable Windows build. Unzip, run CAPlayground.bat, the app opens at http://127.0.0.1:3000. Includes .tendies import fix for arbitrarily named CA bundles (iOS 27 Clownfish_Gyro.ca). Google Drive / sign-in features need server env vars and are not configured in this build."
+            --notes-file release-notes.md
