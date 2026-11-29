@@ -18,7 +18,7 @@ jobs:
     runs-on: windows-latest
     env:
       NODE_VERSION: 20.18.1
-      TAG: ${{ github.event.inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || 'v0.3.0-local' }}
+      TAG: ${{ github.event.inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || 'v0.3.1-local' }}
     defaults:
       run:
         shell: pwsh
@@ -84,6 +84,7 @@ jobs:
             '- Imported CAs no longer get an opaque grey root background.'
             ''
             '- Google Drive sync removed; local login (admin, empty password) replaces cloud sign-in.'
+            '- Mass import: copy .tendies files in Explorer and press Ctrl+V on the Projects page, drag them onto it, or multi-select in Import. Pasting a link opens Import from link.'
             ''
             "Built from ${{ github.sha }}."
           ) | Set-Content -Encoding utf8 release-notes.md

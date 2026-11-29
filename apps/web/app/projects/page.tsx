@@ -320,6 +320,8 @@ function ProjectsContent() {
 
   const projectsArray = Array.isArray(projects) ? projects : [];
   const [messageDialogOpen, setMessageDialogOpen] = useState(false);
+  const [batch, setBatch] = useState<null | { running: boolean; total: number; done: number; current: string; ok: number; failures: { name: string; error: string }[] }>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
   const [messageDialogTitle, setMessageDialogTitle] = useState('');
   const [messageDialogContent, setMessageDialogContent] = useState('');
 
@@ -1081,11 +1083,8 @@ function ProjectsContent() {
     }
   };
 
-  const handleImportTendiesChange: React.ChangeEventHandler<HTMLInputElement> = async (e) => {
-    try {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      
+  // Imports one .tendies file into a new project and returns its id. Throws on failure.
+  const importTendiesFile = async (file: File): Promise<string> => {
       const { unpackTendies } = await import('@/lib/ca/ca-file');
       const tendies = await unpackTendies(file);
       
@@ -1207,23 +1206,56 @@ function ProjectsContent() {
       setProjects(idbList.map(p => ({ id: p.id, name: p.name, createdAt: p.createdAt, width: p.width, height: p.height })));
       recordProjectCreated();
       
-      router.push(`/editor/${id}`);
-    } catch (err) {
-      console.error('Tendies import failed', err);
-      const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-      
-      if (errorMessage.includes('MERCURY_POSTER_NOT_SUPPORTED')) {
-        setMessageDialogTitle('Mercury Poster Not Supported'); // mercury wallpapers are stored in system files, so they can't be imported into CAP
-        setMessageDialogContent('Mercury Poster wallpapers cannot be imported into CAPlayground. These wallpapers store their assets in system files that cannot be modified or extracted.');
-      } else {
-        setMessageDialogTitle('Import Error');
-        setMessageDialogContent(`Failed to import tendies file: ${errorMessage}`);
-      }
-      setMessageDialogOpen(true);
-    } finally {
-      if (importTendiesInputRef.current) importTendiesInputRef.current.value = '';
-    }
+      return id;
   };
+
+  const tendiesErrorText = (err: unknown): string => {
+    const msg = err instanceof Error ? err.message : 'Unknown error';
+    if (msg.includes('MERCURY_POSTER_NOT_SUPPORTED')) return 'Mercury Poster wallpapers cannot be imported (assets live in system files).';
+    return msg;
+  };
+
+  // Sequential mass import of .tendies files (paste, drop or multi-select).
+  const importTendiesBatch = async (files: File[]) => {
+    if (batch?.running) return;
+    const tendies = files.filter((f) => /\.tendies$/i.test(f.name));
+    const skipped = files.filter((f) => !/\.tendies$/i.test(f.name)).map((f) => ({ name: f.name, error: 'Not a .tendies file (import .ca files one at a time with Import).' }));
+    if (tendies.length === 1 && skipped.length === 0) {
+      try {
+        const id = await importTendiesFile(tendies[0]);
+        router.push(`/editor/${id}`);
+      } catch (err) {
+        console.error('Tendies import failed', err);
+        setMessageDialogTitle('Import Error');
+        setMessageDialogContent(`Failed to import ${tendies[0].name}: ${tendiesErrorText(err)}`);
+        setMessageDialogOpen(true);
+      }
+      return;
+    }
+    const failures: { name: string; error: string }[] = [...skipped];
+    let ok = 0;
+    setBatch({ running: true, total: tendies.length, done: 0, current: '', ok: 0, failures });
+    for (let i = 0; i < tendies.length; i++) {
+      const f = tendies[i];
+      setBatch((b) => b && { ...b, current: f.name, done: i });
+      try {
+        await importTendiesFile(f);
+        ok++;
+      } catch (err) {
+        console.error('Tendies import failed', f.name, err);
+        failures.push({ name: f.name, error: tendiesErrorText(err) });
+      }
+      setBatch((b) => b && { ...b, done: i + 1, ok, failures: [...failures] });
+    }
+    setBatch((b) => b && { ...b, running: false, current: '' });
+  };
+
+  const handleImportTendiesChange: React.ChangeEventHandler<HTMLInputElement> = async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (importTendiesInputRef.current) importTendiesInputRef.current.value = '';
+    if (files.length) await importTendiesBatch(files);
+  };
+
 
   const openBulkDelete = () => {
     setIsBulkDeleteOpen(true);
@@ -1244,6 +1276,50 @@ function ProjectsContent() {
     }
   };
 
+  // Ctrl+V anywhere on the page (outside text fields): pasted files are mass-imported,
+  // a pasted .tendies link opens the Import from link dialog.
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      const dt = e.clipboardData;
+      if (!dt) return;
+      const files = Array.from(dt.files || []);
+      if (files.length) {
+        e.preventDefault();
+        void importTendiesBatch(files);
+        return;
+      }
+      const text = (dt.getData('text') || '').trim();
+      if (/^https?:\/\/\S+$/i.test(text)) {
+        e.preventDefault();
+        setImportLinkUrl(text);
+        setImportLinkName('');
+        setImportLinkCreator('');
+        setIsImportLinkDialogOpen(true);
+      }
+    };
+    document.addEventListener('paste', onPaste);
+    return () => document.removeEventListener('paste', onPaste);
+  });
+
+  const onPageDragOver = (e: React.DragEvent) => {
+    if (!Array.from(e.dataTransfer.types || []).includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    if (!isDragOver) setIsDragOver(true);
+  };
+  const onPageDragLeave = (e: React.DragEvent) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    setIsDragOver(false);
+  };
+  const onPageDrop = (e: React.DragEvent) => {
+    if (!e.dataTransfer.files?.length) return;
+    e.preventDefault();
+    setIsDragOver(false);
+    void importTendiesBatch(Array.from(e.dataTransfer.files));
+  };
+
   const handleKeyPress = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") {
       createProjectFromDialog();
@@ -1260,7 +1336,12 @@ function ProjectsContent() {
   };
 
   return (
-    <div className="container mx-auto px-2 sm:px-4 py-8">
+    <div
+      className={`container mx-auto px-2 sm:px-4 py-8 min-h-screen ${isDragOver ? 'outline-dashed outline-2 outline-accent -outline-offset-8 rounded-xl' : ''}`}
+      onDragOver={onPageDragOver}
+      onDragLeave={onPageDragLeave}
+      onDrop={onPageDrop}
+    >
       <div className="max-w-7xl mx-auto">
         <div className="mb-8 flex flex-col gap-4 md:flex-row md:items-end md:justify-between pt-6">
           <div className="flex-1">
@@ -1401,6 +1482,7 @@ function ProjectsContent() {
               ref={importTendiesInputRef}
               type="file"
               accept=".tendies"
+              multiple
               onChange={handleImportTendiesChange}
               className="hidden"
             />
@@ -1808,7 +1890,7 @@ function ProjectsContent() {
             </DialogHeader>
             <div className="space-y-3">
               <p className="text-sm text-muted-foreground">
-                Choose the type of file you want to import:
+                Choose the type of file you want to import. To import many .tendies at once, copy them in Explorer and press Ctrl+V on this page, or drag them onto it.
               </p>
               <div className="grid gap-3">
                 <Button
@@ -1978,6 +2060,44 @@ function ProjectsContent() {
                 Delete
               </Button>
             </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        {/* Mass import progress / result */}
+        <Dialog open={!!batch} onOpenChange={(o) => { if (!o && batch && !batch.running) setBatch(null); }}>
+          <DialogContent className="sm:max-w-lg" onPointerDownOutside={(e) => { if (batch?.running) e.preventDefault(); }}>
+            <DialogHeader>
+              <DialogTitle>{batch?.running ? 'Importing wallpapers' : 'Import finished'}</DialogTitle>
+            </DialogHeader>
+            {batch && (
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-muted-foreground">{batch.done} of {batch.total} files</span>
+                    <span className="font-medium">{batch.total ? Math.round((batch.done / batch.total) * 100) : 100}%</span>
+                  </div>
+                  <div className="h-2 bg-secondary rounded-full overflow-hidden">
+                    <div className="h-full bg-primary transition-all duration-300" style={{ width: `${batch.total ? (batch.done / batch.total) * 100 : 100}%` }} />
+                  </div>
+                  {batch.running && batch.current && <p className="text-sm text-muted-foreground truncate">{batch.current}</p>}
+                </div>
+                {!batch.running && (
+                  <p className="text-sm">Imported {batch.ok}, failed or skipped {batch.failures.length}.</p>
+                )}
+                {batch.failures.length > 0 && (
+                  <div className="max-h-60 overflow-auto rounded border border-border p-2 space-y-1">
+                    {batch.failures.map((f, i) => (
+                      <p key={i} className="text-xs"><span className="font-medium">{f.name}</span>: <span className="text-muted-foreground">{f.error}</span></p>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {batch && !batch.running && (
+              <DialogFooter>
+                <Button onClick={() => setBatch(null)}>OK</Button>
+              </DialogFooter>
+            )}
           </DialogContent>
         </Dialog>
 
