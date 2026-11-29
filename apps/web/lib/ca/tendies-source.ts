@@ -11,10 +11,12 @@
 export const TENDIES_SOURCE_BLOB = '__source__/original.tendies';
 export const TENDIES_SOURCE_META = '__source__/source.json';
 
+export type CARoleKey = 'wallpaper' | 'background' | 'floating' | 'foreground';
+
 export type TendiesSourceMeta = {
-  version: 1;
-  caDir: string; // path of the CA bundle inside the original zip, ending in "/"
-  preservedStyle?: string; // original root <style> block, kept only when the editor cannot model it
+  version: 2;
+  caDirs: Partial<Record<CARoleKey, string>>; // bundle paths inside the original zip, each ending in "/"
+  preservedStyle?: string; // single-CA root <style> block, kept only when the editor cannot model it
 };
 
 /** Returns the root layer's own <style>…</style> block, or null. Pure. */
@@ -50,18 +52,34 @@ export function replaceRootStyle(caml: string, style: string): string {
 export async function saveTendiesSource(
   projectId: string,
   original: Blob,
-  caDir: string,
+  caDirs: Partial<Record<CARoleKey, string>>,
   originalCaml?: string,
 ): Promise<void> {
   const { putBlobFile, putTextFile } = await import('@/lib/storage');
   const style = originalCaml ? extractRootStyle(originalCaml) : null;
   const meta: TendiesSourceMeta = {
-    version: 1,
-    caDir,
-    ...(needsStylePassthrough(style) ? { preservedStyle: style } : {}),
+    version: 2,
+    caDirs,
+    ...(caDirs.wallpaper && needsStylePassthrough(style) ? { preservedStyle: style } : {}),
   };
   await putBlobFile(projectId, TENDIES_SOURCE_BLOB, original);
   await putTextFile(projectId, TENDIES_SOURCE_META, JSON.stringify(meta));
+}
+
+/** Accepts the v1 layout ({caDir}) written by the first version of this feature. Pure. */
+export function normalizeSourceMeta(raw: any): TendiesSourceMeta | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const ok = (d: unknown): d is string => typeof d === 'string' && d.endsWith('/');
+  if (raw.version === 1 && ok(raw.caDir)) {
+    return { version: 2, caDirs: { wallpaper: raw.caDir }, ...(raw.preservedStyle ? { preservedStyle: raw.preservedStyle } : {}) };
+  }
+  if (raw.version === 2 && raw.caDirs && typeof raw.caDirs === 'object') {
+    const caDirs: Partial<Record<CARoleKey, string>> = {};
+    for (const k of ['wallpaper', 'background', 'floating', 'foreground'] as const) if (ok(raw.caDirs[k])) caDirs[k] = raw.caDirs[k];
+    if (!Object.keys(caDirs).length) return null;
+    return { version: 2, caDirs, ...(typeof raw.preservedStyle === 'string' ? { preservedStyle: raw.preservedStyle } : {}) };
+  }
+  return null;
 }
 
 export async function loadTendiesSource(
@@ -72,8 +90,8 @@ export async function loadTendiesSource(
   const b = await getFile(projectId, TENDIES_SOURCE_BLOB);
   if (!m || !b) return null;
   try {
-    const meta = JSON.parse(String(m.data)) as TendiesSourceMeta;
-    if (meta?.version !== 1 || typeof meta.caDir !== 'string' || !meta.caDir.endsWith('/')) return null;
+    const meta = normalizeSourceMeta(JSON.parse(String(m.data)));
+    if (!meta) return null;
     const raw = b.data as any;
     const data: ArrayBuffer = raw instanceof Blob ? await raw.arrayBuffer() : (raw as ArrayBuffer);
     if (!data || data.byteLength === 0) return null;
@@ -83,32 +101,40 @@ export async function loadTendiesSource(
   }
 }
 
+type CAFile = { path: string; data: Uint8Array | string };
+
 /**
- * Builds the export zip from the original shell: every original entry outside the CA bundle is copied
- * byte for byte, the bundle's contents are replaced by `caFiles` (paths relative to the bundle).
+ * Builds the export zip from the original shell. Entries outside the CA bundles are copied byte for byte.
+ * A bundle whose role has edited files gets exactly those files; a bundle the project has no files for
+ * (a role the editor did not load) is copied unchanged rather than emptied.
  */
 export async function buildFromTendiesSource(
   source: { meta: TendiesSourceMeta; data: ArrayBuffer },
-  caFiles: Array<{ path: string; data: Uint8Array | string }>,
+  filesByRole: Partial<Record<CARoleKey, CAFile[]>>,
 ): Promise<import('jszip')> {
   const JSZip = (await import('jszip')).default;
   const original = await JSZip.loadAsync(source.data);
   const out = new JSZip();
-  const caDirLower = source.meta.caDir.toLowerCase();
+  const replaced = (Object.entries(source.meta.caDirs) as Array<[CARoleKey, string]>)
+    .filter(([role]) => (filesByRole[role]?.length ?? 0) > 0);
+  if (!replaced.length) throw new Error('no edited CA files to export');
+  const replacedLower = replaced.map(([, dir]) => dir.toLowerCase());
   for (const [p, entry] of Object.entries(original.files)) {
     const norm = p.replace(/\\/g, '/');
-    if (norm.toLowerCase().startsWith(caDirLower)) continue;
+    if (replacedLower.some((d) => norm.toLowerCase().startsWith(d))) continue;
     if (entry.dir) out.folder(norm.replace(/\/$/, ''));
     else out.file(norm, await entry.async('uint8array'));
   }
-  out.folder(source.meta.caDir.replace(/\/$/, ''));
-  for (const f of caFiles) {
-    let data = f.data;
-    if (source.meta.preservedStyle && /(^|\/)main\.caml$/i.test(f.path)) {
-      const text = typeof data === 'string' ? data : new TextDecoder().decode(data);
-      data = replaceRootStyle(text, source.meta.preservedStyle);
+  for (const [role, dir] of replaced) {
+    out.folder(dir.replace(/\/$/, ''));
+    for (const f of filesByRole[role]!) {
+      let data = f.data;
+      if (role === 'wallpaper' && source.meta.preservedStyle && /(^|\/)main\.caml$/i.test(f.path)) {
+        const text = typeof data === 'string' ? data : new TextDecoder().decode(data);
+        data = replaceRootStyle(text, source.meta.preservedStyle);
+      }
+      out.file(`${dir}${f.path}`, data);
     }
-    out.file(`${source.meta.caDir}${f.path}`, data);
   }
   return out;
 }

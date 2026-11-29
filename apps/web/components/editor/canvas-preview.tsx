@@ -91,8 +91,12 @@ export function CanvasPreview() {
 
   const currentKey = doc?.activeCA ?? 'floating';
   const current = doc?.docs?.[currentKey];
-  const otherKey = currentKey === 'floating' ? 'background' : 'floating';
-  const other = doc?.docs?.[otherKey];
+  // Docs drawn underneath the active one: Background under Floating; Background and Floating under Foreground.
+  const underKeys: Array<'background' | 'floating'> =
+    currentKey === 'floating' ? ['background'] : currentKey === 'foreground' ? ['background', 'floating'] : [];
+  const underBg = underKeys.includes('background') ? doc?.docs?.background : undefined;
+  const underFl = underKeys.includes('floating') ? doc?.docs?.floating : undefined;
+  const hasUnderlay = underKeys.length > 0 && showBackground;
 
   const appliedLayers = useMemo(() => {
     if (!current) return [] as AnyLayer[];
@@ -100,27 +104,27 @@ export function CanvasPreview() {
   }, [current?.layers, current?.stateOverrides, current?.activeState]);
 
   const backgroundLayers = useMemo(() => {
-    if (!other || currentKey !== 'floating' || !showBackground) return [] as AnyLayer[];
+    if (!hasUnderlay) return [] as AnyLayer[];
     const src = current?.activeState;
-    let effective: string | undefined = other.activeState;
-    if (src && src !== 'Base State') {
-      const isVariant = /\s(Light|Dark)$/.test(String(src));
-      const base = String(src).replace(/\s(Light|Dark)$/, '');
-      const otherStates = Array.isArray(other.states) ? other.states : [];
-      const split = !!other.appearanceSplit;
-      const mode: 'light' | 'dark' = (other.appearanceMode === 'dark') ? 'dark' : 'light';
-      if (isVariant) {
-        if (otherStates.includes(src)) {
-          effective = src;
+    const effectiveFor = (other: NonNullable<typeof current>): string | undefined => {
+      let effective: string | undefined = other.activeState;
+      if (src && src !== 'Base State') {
+        const isVariant = /\s(Light|Dark)$/.test(String(src));
+        const base = String(src).replace(/\s(Light|Dark)$/, '');
+        const otherStates = Array.isArray(other.states) ? other.states : [];
+        const split = !!other.appearanceSplit;
+        const mode: 'light' | 'dark' = (other.appearanceMode === 'dark') ? 'dark' : 'light';
+        if (isVariant) {
+          if (otherStates.includes(src)) {
+            effective = src;
+          } else if (split) {
+            const light = `${base} Light`;
+            const dark = `${base} Dark`;
+            effective = otherStates.includes(light) ? light : (otherStates.includes(dark) ? dark : base);
+          } else {
+            effective = base;
+          }
         } else if (split) {
-          const light = `${base} Light`;
-          const dark = `${base} Dark`;
-          effective = otherStates.includes(light) ? light : (otherStates.includes(dark) ? dark : base);
-        } else {
-          effective = base;
-        }
-      } else {
-        if (split) {
           const suffix = mode === 'dark' ? 'Dark' : 'Light';
           const candidate = `${base} ${suffix}`;
           effective = otherStates.includes(candidate) ? candidate : base;
@@ -128,18 +132,22 @@ export function CanvasPreview() {
           effective = base;
         }
       }
-    }
-    return applyOverrides(other.layers, other.stateOverrides, effective);
-  }, [other?.layers, other?.stateOverrides, other?.activeState, other?.states, other?.appearanceSplit, other?.appearanceMode, current?.activeState, currentKey, showBackground]);
+      return effective;
+    };
+    const underDocs = [underBg, underFl].filter(Boolean) as NonNullable<typeof current>[];
+    return underDocs.flatMap((other) => applyOverrides(other.layers, other.stateOverrides, effectiveFor(other)));
+  }, [hasUnderlay, current?.activeState,
+      underBg?.layers, underBg?.stateOverrides, underBg?.activeState, underBg?.states, underBg?.appearanceSplit, underBg?.appearanceMode,
+      underFl?.layers, underFl?.stateOverrides, underFl?.activeState, underFl?.states, underFl?.appearanceSplit, underFl?.appearanceMode]);
   const [previewLayers, setPreviewLayers] = useState<AnyLayer[] | null>(null);
 
   const renderedLayers = useMemo(() => {
     if (previewLayers) return previewLayers;
-    if (currentKey === 'floating' && showBackground && backgroundLayers.length > 0) {
+    if (hasUnderlay && backgroundLayers.length > 0) {
       return [...backgroundLayers, ...appliedLayers];
     }
     return appliedLayers;
-  }, [appliedLayers, backgroundLayers, currentKey, showBackground, previewLayers]);
+  }, [appliedLayers, backgroundLayers, hasUnderlay, previewLayers]);
 
   const hasAnyEnabledAnimation = useMemo(() => {
     const hasAnimation = (layer: AnyLayer): boolean => {
@@ -290,7 +298,7 @@ export function CanvasPreview() {
             pointerEvents: showPreview ? "none" : "auto",
           }}
         >
-          {currentKey === 'floating' && showBackground ? (
+          {hasUnderlay ? (
             <div style={{ position: 'absolute', inset: 0, zIndex: 0 }}>
               {renderedLayers.slice(0, backgroundLayers.length).map((layer) =>
                 <LayerRenderer

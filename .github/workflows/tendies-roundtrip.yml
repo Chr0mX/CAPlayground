@@ -38,6 +38,12 @@ jobs:
           rt single single.edit "Girl:opacity:0.5"
           rt duo duo.out
           rt duo duo.edit "Girl ONE:opacity:0.5"
+          rt layered layered.out
+          rt layered layered.edit "Frame_002:opacity:0.5"
+          npx tsx tests/tendies-roundtrip/roundtrip.ts ../../samples/layered.tendies /tmp/roles.tendies \
+            --expect-roles=background:A.ca,floating:B.ca,foreground:C.ca || fail=1
+          npx tsx tests/tendies-roundtrip/roundtrip.ts ../../samples/single.tendies /tmp/roles2.tendies \
+            --expect-roles=wallpaper:$(python -c "import zipfile,sys;print([n.split('/')[-2] for n in zipfile.ZipFile('../../samples/single.tendies').namelist() if n.endswith('.ca/main.caml')][0])") || fail=1
           exit $fail
       - uses: actions/upload-artifact@v4
         if: always()

@@ -16,7 +16,7 @@ import {
   insertIntoSelected,
   getNextLayerName,
 } from "@/lib/editor/layer-utils";
-import { sanitizeFilename, dataURLToBlob, normalize, uploadFrameAssets, cleanupOrphanedAssets, collectReferencedAssets, copyAssetsBetweenViews, type CAView, convertSvgToPngIfNeeded } from "@/lib/editor/file-utils";
+import { sanitizeFilename, dataURLToBlob, normalize, uploadFrameAssets, cleanupOrphanedAssets, collectReferencedAssets, copyAssetsBetweenViews, type CAView, caFolderFor, convertSvgToPngIfNeeded } from "@/lib/editor/file-utils";
 import { CAEmitterCell } from "./emitter/emitter";
 import { assetCache } from "@/hooks/use-asset-url";
 import { computeAbsoluteLTFor, getParentAbsContextFor, cssToPosition } from "./canvas-preview/utils/coordinates";
@@ -35,11 +35,13 @@ type CADoc = {
 
 export type ProjectDocument = {
   meta: Pick<CAProject, "id" | "name" | "width" | "height" | "background" | "geometryFlipped"> & { gyroEnabled?: boolean };
-  activeCA: 'background' | 'floating' | 'wallpaper';
+  activeCA: CAView;
   docs: {
     background: CADoc;
     floating: CADoc;
     wallpaper: CADoc;
+    /** Present only for projects imported with a Foreground.ca (layered wallpapers). */
+    foreground?: CADoc;
   };
 };
 
@@ -47,8 +49,8 @@ export type EditorContextValue = {
   projectId: string;
   doc: ProjectDocument | null;
   setDoc: React.Dispatch<React.SetStateAction<ProjectDocument | null>>;
-  activeCA: 'background' | 'floating' | 'wallpaper';
-  setActiveCA: (v: 'background' | 'floating' | 'wallpaper') => void;
+  activeCA: CAView;
+  setActiveCA: (v: CAView) => void;
   savingStatus: 'idle' | 'saving' | 'saved';
   lastSavedAt?: number;
   flushPersist: () => Promise<void>;
@@ -155,6 +157,7 @@ export function EditorProvider({
         let floatingFiles: Awaited<ReturnType<typeof listFiles>> = [];
         let backgroundFiles: Awaited<ReturnType<typeof listFiles>> = [];
         let wallpaperFiles: Awaited<ReturnType<typeof listFiles>> = [];
+        let foregroundFiles: Awaited<ReturnType<typeof listFiles>> = [];
 
         if (isGyro) {
           wallpaperFiles = await listFiles(projectId, `${folder}/Wallpaper.ca/`);
@@ -170,6 +173,7 @@ export function EditorProvider({
             listFiles(projectId, `${folder}/Floating.ca/`),
             listFiles(projectId, `${folder}/Background.ca/`),
           ]);
+          foregroundFiles = await listFiles(projectId, `${folder}/Foreground.ca/`);
           if ((floatingFiles.length + backgroundFiles.length) === 0) {
             const all = await listFiles(projectId);
             const anyMain = all.find(f => /\.ca\/(Floating|Background)\.ca\/main\.caml$/i.test(f.path));
@@ -181,9 +185,9 @@ export function EditorProvider({
             }
           }
         }
-        const readDocFromFiles = async (files: Awaited<ReturnType<typeof listFiles>>, caType: 'floating' | 'background' | 'wallpaper'): Promise<CADoc> => {
+        const readDocFromFiles = async (files: Awaited<ReturnType<typeof listFiles>>, caType: CAView): Promise<CADoc> => {
           const byPath = new Map(files.map((f) => [f.path, f]));
-          const caFolder = caType === 'floating' ? 'Floating.ca' : caType === 'wallpaper' ? 'Wallpaper.ca' : 'Background.ca';
+          const caFolder = caFolderFor(caType);
           const main = byPath.get(`${folder}/${caFolder}/main.caml`);
           let layers: AnyLayer[] = [];
           let states: string[] = [...fixedStates];
@@ -297,6 +301,7 @@ export function EditorProvider({
         const emptyDoc: CADoc = { layers: [], selectedId: null, states: [...fixedStates], activeState: 'Base State', stateOverrides: {}, appearanceSplit: false, appearanceMode: 'light' };
 
         let floatingDoc: CADoc, backgroundDoc: CADoc, wallpaperDoc: CADoc;
+        let foregroundDoc: CADoc | undefined;
         if (isGyro) {
           wallpaperDoc = await readDocFromFiles(wallpaperFiles, 'wallpaper');
           floatingDoc = emptyDoc;
@@ -304,17 +309,20 @@ export function EditorProvider({
         } else {
           floatingDoc = await readDocFromFiles(floatingFiles, 'floating');
           backgroundDoc = await readDocFromFiles(backgroundFiles, 'background');
+          if (foregroundFiles.some((f) => /\/Foreground\.ca\/main\.caml$/i.test(f.path))) {
+            foregroundDoc = await readDocFromFiles(foregroundFiles, 'foreground');
+          }
           wallpaperDoc = emptyDoc;
         }
 
         const initial: ProjectDocument = {
           meta,
           activeCA: isGyro ? 'wallpaper' : 'floating',
-          docs: { background: backgroundDoc, floating: floatingDoc, wallpaper: wallpaperDoc },
+          docs: { background: backgroundDoc, floating: floatingDoc, wallpaper: wallpaperDoc, ...(foregroundDoc ? { foreground: foregroundDoc } : {}) },
         };
         try {
           const applyAppearancePrefs = (docIn: ProjectDocument): ProjectDocument => {
-            const keys: Array<'background' | 'floating' | 'wallpaper'> = ['background', 'floating', 'wallpaper'];
+            const keys: CAView[] = ['background', 'floating', 'foreground', 'wallpaper'];
             const out: ProjectDocument = docIn;
             for (const k of keys) {
               const cur = out.docs[k];
@@ -471,10 +479,11 @@ export function EditorProvider({
       const folder = `${snapshot.meta.name}.ca`;
       const prefix = `${folder}/`;
       const isGyro = snapshot.meta.gyroEnabled ?? false;
-      const caKeys: Array<'background' | 'floating' | 'wallpaper'> = isGyro ? ['wallpaper'] : ['background', 'floating'];
+      const caKeys: CAView[] = isGyro ? ['wallpaper'] : snapshot.docs.foreground ? ['background', 'floating', 'foreground'] : ['background', 'floating'];
       for (const key of caKeys) {
-        const caFolder = key === 'floating' ? 'Floating.ca' : key === 'wallpaper' ? 'Wallpaper.ca' : 'Background.ca';
+        const caFolder = caFolderFor(key);
         const caDoc = snapshot.docs[key];
+        if (!caDoc) continue;
         const rootBase: AnyLayer = {
           id: snapshot.meta.id,
           name: 'Root Layer',
@@ -485,7 +494,7 @@ export function EditorProvider({
           children: (caDoc.layers as AnyLayer[]) || [],
         };
 
-        const root = key === 'floating'
+        const root = key === 'floating' || key === 'foreground'
           ? rootBase
           : { ...rootBase, backgroundColor: snapshot.meta.background };
 
@@ -557,14 +566,15 @@ export function EditorProvider({
     if (!doc) return;
     const projectName = doc.meta.name;
     const isGyro = doc.meta.gyroEnabled ?? false;
-    const caKeys: Array<"background" | "floating" | "wallpaper"> = isGyro
+    const caKeys: CAView[] = isGyro
       ? ["wallpaper"]
-      : ["background", "floating"];
+      : doc.docs.foreground ? ["background", "floating", "foreground"] : ["background", "floating"];
 
     let totalDeleted = 0;
     for (const key of caKeys) {
-      const caFolder = key === "floating" ? "Floating.ca" : key === "wallpaper" ? "Wallpaper.ca" : "Background.ca";
-      const layers = doc.docs[key].layers;
+      const caFolder = caFolderFor(key);
+      const layers = doc.docs[key]?.layers;
+      if (!layers) continue;
       const deletedCount = await cleanupOrphanedAssets(projectId, projectName, caFolder, layers);
       totalDeleted += deletedCount;
     }
@@ -653,7 +663,7 @@ export function EditorProvider({
     const safe = sanitizeFilename(convertedName);
 
     try {
-      const caFolder = (currentKey === 'floating') ? 'Floating.ca' : (currentKey === 'wallpaper') ? 'Wallpaper.ca' : 'Background.ca';
+      const caFolder = caFolderFor(currentKey);
       const projName = doc?.meta.name || initialMeta.name;
       const folder = `${projName}.ca`;
       await putBlobFile(projectId, `${folder}/${caFolder}/assets/${safe}`, fileToUpload);
@@ -719,7 +729,7 @@ export function EditorProvider({
     const { file: fileToUpload, filename } = await convertSvgToPngIfNeeded(file);
     const safe = sanitizeFilename(filename) || `image-${Date.now()}.png`;
     try {
-      const caFolder = (currentKey === 'floating') ? 'Floating.ca' : (currentKey === 'wallpaper') ? 'Wallpaper.ca' : 'Background.ca';
+      const caFolder = caFolderFor(currentKey);
       const projName = doc?.meta.name || initialMeta.name;
       const folder = `${projName}.ca`;
       await putBlobFile(projectId, `${folder}/${caFolder}/assets/${safe}`, fileToUpload);
@@ -755,7 +765,7 @@ export function EditorProvider({
     const safe = sanitizeFilename(filename) || `image-${Date.now()}.png`;
 
     try {
-      const caFolder = (currentKey === 'floating') ? 'Floating.ca' : (currentKey === 'wallpaper') ? 'Wallpaper.ca' : 'Background.ca';
+      const caFolder = caFolderFor(currentKey);
       const projName = doc?.meta.name || initialMeta.name;
       const folder = `${projName}.ca`;
       await putBlobFile(projectId, `${folder}/${caFolder}/assets/${safe}`, fileToUpload);
@@ -801,7 +811,7 @@ export function EditorProvider({
     const safe = sanitizeFilename(filename) || `image-${Date.now()}.png`;
 
     try {
-      const caFolder = (currentKey === 'floating') ? 'Floating.ca' : (currentKey === 'wallpaper') ? 'Wallpaper.ca' : 'Background.ca';
+      const caFolder = caFolderFor(currentKey);
       const projName = doc?.meta.name || initialMeta.name;
       const folder = `${projName}.ca`;
       await putBlobFile(projectId, `${folder}/${caFolder}/assets/${safe}`, fileToUpload);
@@ -920,7 +930,7 @@ export function EditorProvider({
     const safe = sanitizeFilename(filename) || `image-${Date.now()}.png`;
 
     try {
-      const caFolder = (currentKey === 'floating') ? 'Floating.ca' : (currentKey === 'wallpaper') ? 'Wallpaper.ca' : 'Background.ca';
+      const caFolder = caFolderFor(currentKey);
       const projName = doc?.meta.name || initialMeta.name;
       const folder = `${projName}.ca`;
       await putBlobFile(projectId, `${folder}/${caFolder}/assets/${safe}`, fileToUpload);
@@ -1128,7 +1138,7 @@ export function EditorProvider({
       const fps = assumedFps;
       const frameCount = frameAssets.length;
       const duration = frameCount > 0 ? (frameCount / fps) : 0;
-      const caFolder = (currentKey === 'floating') ? 'Floating.ca' : (currentKey === 'wallpaper') ? 'Wallpaper.ca' : 'Background.ca';
+      const caFolder = caFolderFor(currentKey);
       const projName = doc?.meta.name || initialMeta.name;
       const folder = `${projName}.ca`;
       const uploaded = await uploadFrameAssets(projectId, folder, caFolder, frameAssets);
@@ -1210,7 +1220,7 @@ export function EditorProvider({
       });
     }
     URL.revokeObjectURL(videoURL);
-    const caFolder = (currentKey === 'floating') ? 'Floating.ca' : (currentKey === 'wallpaper') ? 'Wallpaper.ca' : 'Background.ca';
+    const caFolder = caFolderFor(currentKey);
     const projName = doc?.meta.name || initialMeta.name;
     const folder = `${projName}.ca`;
     const uploaded = await uploadFrameAssets(projectId, folder, caFolder, frameAssets);
@@ -1272,7 +1282,7 @@ export function EditorProvider({
     videoHeight: number,
     frameAssets: Array<{ dataURL: string; filename: string }>
   ) => {
-    const caFolder = (currentKey === 'floating') ? 'Floating.ca' : (currentKey === 'wallpaper') ? 'Wallpaper.ca' : 'Background.ca';
+    const caFolder = caFolderFor(currentKey);
     const projName = doc?.meta.name || initialMeta.name;
     const folder = `${projName}.ca`;
     const uploaded = await uploadFrameAssets(projectId, folder, caFolder, frameAssets);

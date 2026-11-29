@@ -1238,7 +1238,7 @@ function ProjectsContent() {
     if (tendies.source) {
       try {
         const { saveTendiesSource } = await import('@/lib/ca/tendies-source');
-        await saveTendiesSource(id, blob, tendies.source.caDir, tendies.source.caml);
+        await saveTendiesSource(id, blob, tendies.source.caDirs, tendies.source.caml);
       } catch (err) { console.warn('Could not keep original tendies shell', err); }
     }
     const folder = `${name}.ca`;
@@ -1324,6 +1324,22 @@ function ProjectsContent() {
         await putTextFile(id, `${folder}/Background.ca/main.caml`, emptyBackgroundCaml);
         await putTextFile(id, `${folder}/Background.ca/index.xml`, indexXml);
         await putTextFile(id, `${folder}/Background.ca/assetManifest.caml`, assetManifest);
+      }
+      // Foreground.ca (layered wallpapers): only loaded into the editor when it has layers; an empty one
+      // stays as it is in the original package and is exported unchanged.
+      const fgRoot = tendies.foreground?.root as any;
+      if (tendies.foreground && Array.isArray(fgRoot?.children) && fgRoot.children.length > 0) {
+        const camlForeground = await mkCaml(tendies.foreground, 'Foreground');
+        await putTextFile(id, `${folder}/Foreground.ca/main.caml`, camlForeground);
+        await putTextFile(id, `${folder}/Foreground.ca/index.xml`, indexXml);
+        await putTextFile(id, `${folder}/Foreground.ca/assetManifest.caml`, assetManifest);
+        const fgAssets = (tendies.foreground.assets || {}) as Record<string, CAAsset>;
+        for (const [filename, asset] of Object.entries(fgAssets)) {
+          try {
+            const data = asset.data instanceof Blob ? asset.data : new Blob([asset.data as ArrayBuffer]);
+            await putBlobFile(id, `${folder}/Foreground.ca/assets/${filename}`, data);
+          } catch {}
+        }
       }
     }
 
@@ -1498,7 +1514,7 @@ function ProjectsContent() {
       if (tendies.source) {
         try {
           const { saveTendiesSource } = await import('@/lib/ca/tendies-source');
-          await saveTendiesSource(id, file, tendies.source.caDir, tendies.source.caml);
+          await saveTendiesSource(id, file, tendies.source.caDirs, tendies.source.caml);
         } catch (err) { console.warn('Could not keep original tendies shell', err); }
       }
       const folder = `${name}.ca`;
@@ -1583,6 +1599,22 @@ function ProjectsContent() {
           await putTextFile(id, `${folder}/Background.ca/main.caml`, emptyBackgroundCaml);
           await putTextFile(id, `${folder}/Background.ca/index.xml`, indexXml);
           await putTextFile(id, `${folder}/Background.ca/assetManifest.caml`, assetManifest);
+        }
+        // Foreground.ca (layered wallpapers): only loaded into the editor when it has layers; an empty one
+        // stays as it is in the original package and is exported unchanged.
+        const fgRoot = tendies.foreground?.root as any;
+        if (tendies.foreground && Array.isArray(fgRoot?.children) && fgRoot.children.length > 0) {
+          const camlForeground = await mkCaml(tendies.foreground, 'Foreground');
+          await putTextFile(id, `${folder}/Foreground.ca/main.caml`, camlForeground);
+          await putTextFile(id, `${folder}/Foreground.ca/index.xml`, indexXml);
+          await putTextFile(id, `${folder}/Foreground.ca/assetManifest.caml`, assetManifest);
+          const fgAssets = (tendies.foreground.assets || {}) as Record<string, CAAsset>;
+          for (const [filename, asset] of Object.entries(fgAssets)) {
+            try {
+              const data = asset.data instanceof Blob ? asset.data : new Blob([asset.data as ArrayBuffer]);
+              await putBlobFile(id, `${folder}/Foreground.ca/assets/${filename}`, data);
+            } catch {}
+          }
         }
       }
       

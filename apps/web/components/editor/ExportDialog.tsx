@@ -10,7 +10,8 @@ import JSZip from "jszip";
 import { ArrowLeft, Star, Youtube } from "lucide-react";
 import { useEditor } from "./editor-context";
 import { getProject, listFiles } from "@/lib/storage";
-import { buildFromTendiesSource, loadTendiesSource } from "@/lib/ca/tendies-source";
+import { buildFromTendiesSource, loadTendiesSource, type CARoleKey } from "@/lib/ca/tendies-source";
+import { caFolderFor } from "@/lib/editor/file-utils";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -229,20 +230,26 @@ export function ExportDialog() {
 
       // A wallpaper imported from a .tendies keeps its original shell (iOS 27 Clownfish bundle name,
       // binary plists, rendering configuration); the edited CA goes back into it.
-      const source = isGyro ? await loadTendiesSource(doc.meta.id) : null;
-      let outputZip: JSZip;
-      if (source) {
-        const wallpaperPrefix = `${folder}/Wallpaper.ca/`;
-        const caFiles = allFiles
-          .filter((f) => f.path.startsWith(wallpaperPrefix))
+      const source = await loadTendiesSource(doc.meta.id);
+      const roles: CARoleKey[] = isGyro ? ["wallpaper"] : ["background", "floating", "foreground"];
+      const filesByRole: Partial<Record<CARoleKey, Array<{ path: string; data: Uint8Array | string }>>> = {};
+      for (const role of roles) {
+        const prefix = `${folder}/${caFolderFor(role)}/`;
+        const files = allFiles
+          .filter((f) => f.path.startsWith(prefix))
           .map((f) => ({
-            path: f.path.substring(wallpaperPrefix.length),
+            path: f.path.substring(prefix.length),
             data: f.type === "text" ? String(f.data) : new Uint8Array(f.data as ArrayBuffer),
           }));
-        if (!caFiles.some((f) => /(^|\/)main\.caml$/i.test(f.path))) {
-          throw new Error("Wallpaper.ca/main.caml missing from project");
-        }
-        outputZip = await buildFromTendiesSource(source, caFiles);
+        if (files.some((f) => /^main\.caml$/i.test(f.path))) filesByRole[role] = files;
+      }
+      // The project's bundles must all have a place in the original package, or the shell is not used.
+      const fitsShell = !!source
+        && Object.keys(filesByRole).length > 0
+        && (Object.keys(filesByRole) as CARoleKey[]).every((r) => !!source.meta.caDirs[r]);
+      let outputZip: JSZip;
+      if (source && fitsShell) {
+        outputZip = await buildFromTendiesSource(source, filesByRole);
       } else {
         outputZip = await buildFromTemplate(isGyro, folder, allFiles);
       }

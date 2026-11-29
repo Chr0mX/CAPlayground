@@ -54,7 +54,62 @@ def duo():
     return tk.package(caml, os.path.join(out_dir, "duo.tendies"), os.path.join(out_dir, "build-duo"))
 
 
+def layered():
+    """A LayeredAnimation package like Apple's WWDC22 template, but with bundle folders named A/B/C so that only
+    Wallpaper.plist can say which is Background, Floating and Foreground. Foreground has real layers."""
+    import io
+    import plistlib
+    import zipfile
+    from PIL import Image as Img
+
+    def png(color, size):
+        b = io.BytesIO()
+        Img.new("RGBA", size, color).save(b, "PNG")
+        return b.getvalue()
+
+    def caml(layers):
+        return ('<?xml version="1.0" encoding="UTF-8"?>\n<caml xmlns="http://www.apple.com/CoreAnimation/1.0">\n'
+                '  <CALayer bounds="0 0 390 844" position="195 422" geometryFlipped="1" name="Root Layer">\n'
+                '    <sublayers>\n' + layers + '    </sublayers>\n  </CALayer>\n</caml>\n')
+
+    def img_layer(name, src, x, y, w, h, extra=""):
+        return (f'      <CALayer id="{name.lower()}" name="{name}" bounds="0 0 {w} {h}" position="{x} {y}" opacity="1" zPosition="0">\n'
+                f'        <contents><CGImage src="assets/{src}"/></contents>\n{extra}      </CALayer>\n')
+
+    blink = ('        <animations>\n          <animation key="animation-0" type="CAKeyframeAnimation" keyPath="opacity" '
+             'autoreverses="1" beginTime="1e-100" duration="2" repeatCount="inf" calculationMode="linear">\n'
+             '            <values><real value="0.2"/><real value="1"/></values>\n          </animation>\n        </animations>\n')
+    index = ('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+             '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n  <key>rootDocument</key>\n'
+             '  <string>main.caml</string>\n</dict>\n</plist>')
+    root = "descriptors/96C2A660-0000-4000-8000-000000000001/versions/1/contents/7400.WWDC_2022-390w-844h@3x~iphone.wallpaper"
+    bundles = {
+        "A.ca": caml(img_layer("Sky", "sky.png", 195, 422, 390, 844)),
+        "B.ca": caml(img_layer("Girl", "girl.png", 195, 300, 200, 400)),
+        "C.ca": caml(img_layer("Frame_001", "frame1.png", 195, 422, 390, 844, blink)
+                     + img_layer("Frame_002", "frame2.png", 195, 422, 390, 844)),
+    }
+    assets = {"A.ca": {"sky.png": png((20, 30, 60, 255), (39, 84))},
+              "B.ca": {"girl.png": png((230, 200, 210, 255), (20, 40))},
+              "C.ca": {"frame1.png": png((255, 255, 255, 80), (39, 84)), "frame2.png": png((255, 0, 0, 80), (39, 84))}}
+    plist = {"assets": {"lockAndHome": {"default": {
+        "backgroundAnimationFileName": "A.ca", "floatingAnimationFileNameKey": "B.ca",
+        "foregroundAnimationFileName": "C.ca", "identifier": 7400, "name": "WWDC 2022", "type": "LayeredAnimation"}}},
+        "family": "WWDC22", "identifier": 7400, "version": 1, "name": "WWDC 2022"}
+    out = os.path.join(out_dir, "layered.tendies")
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(f"{root}/Wallpaper.plist", plistlib.dumps(plist, fmt=plistlib.FMT_BINARY))
+        z.writestr("descriptors/96C2A660-0000-4000-8000-000000000001/providerInfo.plist",
+                   plistlib.dumps({"x": 1}, fmt=plistlib.FMT_BINARY))
+        for name, text in bundles.items():
+            z.writestr(f"{root}/{name}/main.caml", text)
+            z.writestr(f"{root}/{name}/index.xml", index)
+            for a, data in assets[name].items():
+                z.writestr(f"{root}/{name}/assets/{a}", data)
+    return out, 7400, "layered", "A/B/C"
+
+
 os.makedirs(out_dir, exist_ok=True)
-for name, fn in (("single", single), ("duo", duo)):
+for name, fn in (("single", single), ("duo", duo), ("layered", layered)):
     out, ident, desc, ca = fn()
     print(name, out, ca)

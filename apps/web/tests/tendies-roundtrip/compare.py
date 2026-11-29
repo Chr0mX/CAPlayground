@@ -25,11 +25,11 @@ def num(v):
         return v
 
 
-def ca_dir(z):
-    for n in z.namelist():
-        if n.endswith("/main.caml"):
-            return n[: -len("main.caml")]
-    raise SystemExit("no main.caml")
+def ca_dirs(z):
+    dirs = sorted({n[: -len("main.caml")] for n in z.namelist() if n.endswith(".ca/main.caml")})
+    if not dirs:
+        raise SystemExit("no main.caml")
+    return dirs
 
 
 def caml_facts(text):
@@ -73,38 +73,44 @@ def main():
     orig, exp = zipfile.ZipFile(sys.argv[1]), zipfile.ZipFile(sys.argv[2])
     edit = sys.argv[3].split(":") if len(sys.argv) > 3 else None
     problems = []
-    oc, ec = ca_dir(orig), ca_dir(exp)
-    if oc != ec:
-        problems.append(f"CA bundle path changed: {oc} -> {ec}")
+    ods, eds = ca_dirs(orig), ca_dirs(exp)
+    if ods != eds:
+        problems.append(f"CA bundle paths changed: {ods} -> {eds}")
     for n in orig.namelist():
-        if n.endswith("/") or n.startswith(oc):
+        if n.endswith("/") or any(n.startswith(d) for d in ods):
             continue
         if n not in exp.namelist():
             problems.append(f"missing shell file {n}")
         elif orig.read(n) != exp.read(n):
             problems.append(f"shell file changed {n}")
-    for n in orig.namelist():
-        if n.startswith(oc + "assets/") and not n.endswith("/"):
-            if n not in exp.namelist() or orig.read(n) != exp.read(n):
-                problems.append(f"asset lost or changed {n}")
-    fo, fe = caml_facts(orig.read(oc + "main.caml")), caml_facts(exp.read(ec + "main.caml"))
+    for d in ods:
+        for n in orig.namelist():
+            if n.startswith(d + "assets/") and not n.endswith("/"):
+                if n not in exp.namelist() or orig.read(n) != exp.read(n):
+                    problems.append(f"asset lost or changed {n}")
     expected = {}
     if edit:
         expected[(edit[0], edit[1])] = num(edit[2])
-    for k in sorted(set(fo) | set(fe), key=str):
-        if k in expected:
-            if fe.get(k) != expected[k]:
-                problems.append(f"edit not applied {k}: {fe.get(k)!r} expected {expected[k]!r}")
+    for d in ods:
+        if d not in eds:
             continue
-        if fo.get(k) != fe.get(k):
-            if k == ("style",):
-                lost, added = fo.get(k, set()) - fe.get(k, set()), fe.get(k, set()) - fo.get(k, set())
-                for d in sorted(lost, key=str)[:20]:
-                    problems.append(f"style dict lost: {dict(d)}")
-                for d in sorted(added, key=str)[:20]:
-                    problems.append(f"style dict added: {dict(d)}")
-            else:
-                problems.append(f"{k}: {fo.get(k)!r} -> {fe.get(k)!r}")
+        fo, fe = caml_facts(orig.read(d + "main.caml")), caml_facts(exp.read(d + "main.caml"))
+        for k in sorted(set(fo) | set(fe), key=str):
+            if k in expected:
+                if fe.get(k) != expected[k]:
+                    problems.append(f"edit not applied {k}: {fe.get(k)!r} expected {expected[k]!r}")
+                expected.pop(k)
+                continue
+            if fo.get(k) != fe.get(k):
+                tag = d.rstrip("/").split("/")[-1]
+                if k == ("style",):
+                    lost, added = fo.get(k, set()) - fe.get(k, set()), fe.get(k, set()) - fo.get(k, set())
+                    problems += [f"[{tag}] style dict lost: {dict(x)}" for x in sorted(lost, key=str)[:20]]
+                    problems += [f"[{tag}] style dict added: {dict(x)}" for x in sorted(added, key=str)[:20]]
+                else:
+                    problems.append(f"[{tag}] {k}: {fo.get(k)!r} -> {fe.get(k)!r}")
+    for k, v in expected.items():
+        problems.append(f"edit target not found {k}")
     print(f"{sys.argv[2]}: {len(problems)} difference(s)")
     for p in problems:
         print("  " + p)

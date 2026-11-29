@@ -1,7 +1,11 @@
 import { putBlobFilesBatch, listFiles, deleteFile } from "@/lib/storage";
 import type { AnyLayer, ImageLayer, VideoLayer, EmitterLayer } from "@/lib/ca/types";
 
-export type CAView = 'floating' | 'wallpaper' | 'background';
+export type CAView = 'floating' | 'wallpaper' | 'background' | 'foreground';
+
+export function caFolderFor(view: CAView): 'Floating.ca' | 'Background.ca' | 'Foreground.ca' | 'Wallpaper.ca' {
+  return view === 'floating' ? 'Floating.ca' : view === 'wallpaper' ? 'Wallpaper.ca' : view === 'foreground' ? 'Foreground.ca' : 'Background.ca';
+}
 
 export function sanitizeFilename(name: string): string {
   const n = (name || '').trim();
@@ -87,7 +91,7 @@ export function collectReferencedAssets(layers: AnyLayer[]): Set<string> {
 export async function cleanupOrphanedAssets(
   projectId: string,
   projectName: string,
-  caFolder: "Floating.ca" | "Background.ca" | "Wallpaper.ca",
+  caFolder: "Floating.ca" | "Background.ca" | "Foreground.ca" | "Wallpaper.ca",
   layers: AnyLayer[]
 ): Promise<number> {
   const folder = `${projectName}.ca`;
@@ -145,7 +149,7 @@ export async function uploadFrameAssets(
 }
 
 function getCAFolder(view: CAView): string {
-  return view === 'floating' ? 'Floating.ca' : view === 'wallpaper' ? 'Wallpaper.ca' : 'Background.ca';
+  return caFolderFor(view);
 }
 
 export async function copyAssetsBetweenViews(
