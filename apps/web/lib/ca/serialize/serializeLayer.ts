@@ -312,7 +312,7 @@ export function serializeLayer(
       }
       emitterCell.appendChild(contents);
       emitterCell.setAttribute('id', cell.id);
-      emitterCell.setAttribute('name', `Cell ${index + 1}`);
+      emitterCell.setAttribute('name', cell.name || `Cell ${index + 1}`);
       emitterCell.setAttribute('contentsScale', num(cell.contentsScale));
       emitterCell.setAttribute('birthRate', num(cell.birthRate));
       emitterCell.setAttribute('lifetime', num(cell.lifetime));

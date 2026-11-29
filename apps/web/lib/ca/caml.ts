@@ -601,6 +601,7 @@ function parseCAEmitterLayer(el: Element): AnyLayer {
       }
       const newCell = new CAEmitterCell();
       newCell.id = String(attr(c, 'id') || crypto.randomUUID());
+      newCell.name = attr(c, 'name') || undefined;
       newCell.src = imageSrc;
       const defaultCell = new CAEmitterCell();
       const parseNum = (key: keyof CAEmitterCell) => {

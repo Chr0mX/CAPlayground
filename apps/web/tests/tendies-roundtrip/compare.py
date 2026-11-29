@@ -63,7 +63,9 @@ def caml_facts(text):
             facts[(name, "anim", an.get("keyPath"))] = (num(an.get("duration")), tuple(vals))
         cells = el.findall(f"{NS}emitterCells/{NS}CAEmitterCell")
         if cells:
-            facts[(name, "emitterCells")] = tuple(sorted(c.get("name") for c in cells))
+            facts[(name, "emitterCells")] = tuple(sorted(
+                (c.get("name"), num(c.get("birthRate", "")), num(c.get("lifetime", "")), num(c.get("velocity", "")),
+                 num(c.get("scale", "")), c.find(f"{NS}contents/{NS}CGImage").get("src")) for c in cells))
     return facts
 
 
