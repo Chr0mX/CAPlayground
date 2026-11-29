@@ -74,7 +74,7 @@ jobs:
           @(
             'Portable Windows build of CAPlayground with .tendies editing fixes (PR #1).'
             ''
-            '**Run:** unzip, double-click `CAPlayground.bat`; the app opens on this PC's network IP at a random port (chosen once, saved in port.txt), so phones on the same Wi-Fi can open it too. Sign in with username `admin` and an empty password. Keep the window open while you use it.'
+            '**Run:** unzip, double-click `CAPlayground.bat`; the app opens on this PC network IP at a random port (chosen once, saved in port.txt), so phones on the same Wi-Fi can open it too. Sign in with username `admin` and an empty password. Keep the window open while you use it.'
             ''
             '**Changes**'
             '- Imports .tendies made with tendies-wallpaper-skill (iOS 27 `<id>.Clownfish_Gyro.ca`) and iPhone Duo wallpapers.'
