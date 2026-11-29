@@ -1,4 +1,5 @@
 import { CAProjectBundle, AnyLayer } from './types';
+import { randomId } from '@/lib/uuid';
 import { parseCAML, parseStates, parseStateOverrides, parseStateTransitions, parseWallpaperParallaxGroups } from './caml';
 import { serializeCAML } from './serialize/serializeCAML';
 import { parsePlistBytes, resolveRoleDirs, rolesFromWallpaperPlist } from './wallpaper-roles';
@@ -230,7 +231,7 @@ async function extractInlineAssetsToFiles(xml: string): Promise<{ xml: string; a
         const meta = src.slice(0, src.indexOf(','));
         const mimeMatch = meta.match(/^data:([^;]+)(;base64)?/i);
         const ext = mimeToExt(mimeMatch ? mimeMatch[1] : undefined);
-        const uid = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+        const uid = randomId();
         const filename = ensureUniqueName(`inline_${uid}.${ext}`);
         el.setAttribute(attrName, `assets/${filename}`);
         outAssets[filename] = { path: `assets/${filename}`, data: blob };
@@ -437,7 +438,7 @@ export async function unpackCA(file: Blob): Promise<CAProjectBundle> {
   } catch { }
 
   const project = {
-    id: crypto.randomUUID(),
+    id: randomId(),
     name: 'Imported Project',
     width: Math.max(0, root.size.w),
     height: Math.max(0, root.size.h),

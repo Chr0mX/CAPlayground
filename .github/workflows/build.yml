@@ -20,3 +20,33 @@ jobs:
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci
       - run: npm run build
+
+  run-from-source-windows:
+    # Checks Start-CAPlayground.bat's script: install, build, serve on 0.0.0.0, LAN reachable, skip rebuild on 2nd run.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: First run (installs and builds), then serve checks
+        shell: pwsh
+        run: |
+          $env:CAP_NO_BROWSER = '1'
+          $p = Start-Process node -ArgumentList 'scripts/windows/run-from-source.js' -PassThru -NoNewWindow -RedirectStandardOutput run1.log
+          $ok = $false
+          for ($i = 0; $i -lt 90; $i++) { Start-Sleep 5; try { Invoke-WebRequest http://127.0.0.1:3000/ -UseBasicParsing -TimeoutSec 5 | Out-Null; $ok = $true; break } catch {} }
+          Get-Content run1.log -Tail 30
+          if (-not $ok) { exit 1 }
+          $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1).IPAddress
+          foreach ($u in @("http://127.0.0.1:3000/projects", "http://localhost:3000/signin", "http://${ip}:3000/icon-light.png", "http://${ip}:3000/api/library")) {
+            $r = Invoke-WebRequest $u -UseBasicParsing; Write-Host "$u -> $($r.StatusCode)"
+          }
+          # Second run must reuse the build, stop the first server and take the port.
+          $p2 = Start-Process node -ArgumentList 'scripts/windows/run-from-source.js' -PassThru -NoNewWindow -RedirectStandardOutput run2.log
+          Start-Sleep 25
+          Get-Content run2.log
+          if (Select-String -Path run2.log -Pattern 'Building ' -Quiet) { Write-Host 'rebuilt unnecessarily'; exit 1 }
+          Invoke-WebRequest http://127.0.0.1:3000/ -UseBasicParsing | Out-Null
+          Stop-Process -Id $p2.Id -Force -ErrorAction SilentlyContinue
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue

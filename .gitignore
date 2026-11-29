@@ -34,3 +34,5 @@ next-env.d.ts
 # environment variables
 .env.local
 **/.env.local
+# Local library folder setting for the Windows launchers
+library.txt
