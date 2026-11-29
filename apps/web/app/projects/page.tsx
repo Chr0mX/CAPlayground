@@ -1217,7 +1217,30 @@ function ProjectsContent() {
     return msg;
   };
 
-  // Sequential mass import of .tendies files (paste, drop or multi-select).
+  // Sequential mass import of .tendies files (paste, drop, multi-select or library folder).
+  // Items are fetched one at a time so a large library is never held in memory all at once.
+  type BatchItem = { name: string; get: () => Promise<File>; onImported?: (projectId: string) => void };
+  const runTendiesBatch = async (items: BatchItem[], skipped: { name: string; error: string }[] = []) => {
+    if (batch?.running) return;
+    const failures: { name: string; error: string }[] = [...skipped];
+    let ok = 0;
+    setBatch({ running: true, total: items.length, done: 0, current: '', ok: 0, failures });
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      setBatch((b) => b && { ...b, current: it.name, done: i });
+      try {
+        const id = await importTendiesFile(await it.get());
+        it.onImported?.(id);
+        ok++;
+      } catch (err) {
+        console.error('Tendies import failed', it.name, err);
+        failures.push({ name: it.name, error: tendiesErrorText(err) });
+      }
+      setBatch((b) => b && { ...b, done: i + 1, ok, failures: [...failures] });
+    }
+    setBatch((b) => b && { ...b, running: false, current: '' });
+  };
+
   const importTendiesBatch = async (files: File[]) => {
     if (batch?.running) return;
     const tendies = files.filter((f) => /\.tendies$/i.test(f.name));
@@ -1234,22 +1257,68 @@ function ProjectsContent() {
       }
       return;
     }
-    const failures: { name: string; error: string }[] = [...skipped];
-    let ok = 0;
-    setBatch({ running: true, total: tendies.length, done: 0, current: '', ok: 0, failures });
-    for (let i = 0; i < tendies.length; i++) {
-      const f = tendies[i];
-      setBatch((b) => b && { ...b, current: f.name, done: i });
-      try {
-        await importTendiesFile(f);
-        ok++;
-      } catch (err) {
-        console.error('Tendies import failed', f.name, err);
-        failures.push({ name: f.name, error: tendiesErrorText(err) });
-      }
-      setBatch((b) => b && { ...b, done: i + 1, ok, failures: [...failures] });
+    await runTendiesBatch(tendies.map((f) => ({ name: f.name, get: async () => f })), skipped);
+  };
+
+  // ---- Library folder (TENDIES_DIR on the server, set in library.txt next to CAPlayground.bat) ----
+  type LibraryFile = { path: string; size: number; mtimeMs: number };
+  const LIB_KEY = 'caplayground-library-imported';
+  const [libOpen, setLibOpen] = useState(false);
+  const [libLoading, setLibLoading] = useState(false);
+  const [libInfo, setLibInfo] = useState<{ configured: boolean; root?: string; exists?: boolean; truncated?: boolean; error?: string } | null>(null);
+  const [libFiles, setLibFiles] = useState<LibraryFile[]>([]);
+  const [libSelected, setLibSelected] = useState<string[]>([]);
+  const [libImported, setLibImported] = useState<Record<string, { size: number; mtimeMs: number; projectId: string }>>({});
+
+  const readLibImported = (): Record<string, { size: number; mtimeMs: number; projectId: string }> => {
+    try { return JSON.parse(localStorage.getItem(LIB_KEY) || '{}') || {}; } catch { return {}; }
+  };
+  const isLibImported = (f: LibraryFile, rec = libImported) => {
+    const r = rec[f.path];
+    return !!r && r.size === f.size && r.mtimeMs === f.mtimeMs && projectsArray.some((p) => p.id === r.projectId);
+  };
+
+  const openLibrary = async () => {
+    setIsImportDialogOpen(false);
+    setLibOpen(true);
+    setLibLoading(true);
+    try {
+      const res = await fetch('/api/library', { cache: 'no-store' });
+      const data = await res.json();
+      const rec = readLibImported();
+      setLibImported(rec);
+      setLibInfo({ configured: !!data.configured, root: data.root, exists: data.exists, truncated: data.truncated });
+      const files: LibraryFile[] = Array.isArray(data.files) ? data.files : [];
+      setLibFiles(files);
+      setLibSelected(files.filter((f) => !isLibImported(f, rec)).map((f) => f.path));
+    } catch (e: any) {
+      setLibInfo({ configured: false, error: e?.message || 'Could not reach the server' });
+      setLibFiles([]);
+      setLibSelected([]);
+    } finally {
+      setLibLoading(false);
     }
-    setBatch((b) => b && { ...b, running: false, current: '' });
+  };
+
+  const importFromLibrary = async () => {
+    const chosen = libFiles.filter((f) => libSelected.includes(f.path));
+    if (!chosen.length) return;
+    setLibOpen(false);
+    await runTendiesBatch(chosen.map((f) => ({
+      name: f.path,
+      get: async () => {
+        const res = await fetch(`/api/library/file?path=${encodeURIComponent(f.path)}`, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`Server returned ${res.status} for ${f.path}`);
+        const blob = await res.blob();
+        return new File([blob], f.path.split('/').pop() || 'wallpaper.tendies', { type: 'application/octet-stream' });
+      },
+      onImported: (projectId) => {
+        const rec = readLibImported();
+        rec[f.path] = { size: f.size, mtimeMs: f.mtimeMs, projectId };
+        try { localStorage.setItem(LIB_KEY, JSON.stringify(rec)); } catch {}
+        setLibImported(rec);
+      },
+    })));
   };
 
   const handleImportTendiesChange: React.ChangeEventHandler<HTMLInputElement> = async (e) => {
@@ -1921,6 +1990,18 @@ function ProjectsContent() {
                 </Button>
                 <Button
                   variant="outline"
+                  onClick={openLibrary}
+                  className="w-full justify-start text-left py-8"
+                >
+                  <div className="flex flex-col items-start gap-1">
+                    <span className="font-medium">Import from library folder</span>
+                    <span className="text-xs text-muted-foreground">
+                      Pick wallpapers from the .tendies folder set in library.txt
+                    </span>
+                  </div>
+                </Button>
+                <Button
+                  variant="outline"
                   onClick={handleImportLinkClick}
                   className="w-full justify-start text-left py-8"
                 >
@@ -2061,6 +2142,65 @@ function ProjectsContent() {
               >
                 Delete
               </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        {/* Library folder */}
+        <Dialog open={libOpen} onOpenChange={setLibOpen}>
+          <DialogContent className="sm:max-w-2xl">
+            <DialogHeader>
+              <DialogTitle>Import from library folder</DialogTitle>
+            </DialogHeader>
+            {libLoading ? (
+              <p className="text-sm text-muted-foreground">Reading folder...</p>
+            ) : !libInfo?.configured ? (
+              <div className="space-y-2 text-sm text-muted-foreground">
+                <p>{libInfo?.error ? `Could not load the library: ${libInfo.error}` : 'No library folder is set.'}</p>
+                <p>Open <code>library.txt</code> next to <code>CAPlayground.bat</code>, put your folder path on its own line (for example <code>D:\TendiesWallpaper</code>), save it and restart CAPlayground.</p>
+              </div>
+            ) : !libInfo.exists ? (
+              <p className="text-sm text-muted-foreground">The library folder <code>{libInfo.root}</code> was not found on the PC running CAPlayground. Check the path in <code>library.txt</code> and restart.</p>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <span className="text-muted-foreground truncate">
+                    {libFiles.length} file{libFiles.length === 1 ? '' : 's'} in <code>{libInfo.root}</code>
+                    {libInfo.truncated ? ' (list cut at 5000)' : ''}
+                  </span>
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="outline" onClick={() => setLibSelected(libFiles.filter((f) => !isLibImported(f)).map((f) => f.path))}>New only</Button>
+                    <Button size="sm" variant="outline" onClick={() => setLibSelected(libFiles.map((f) => f.path))}>All</Button>
+                    <Button size="sm" variant="outline" onClick={() => setLibSelected([])}>None</Button>
+                  </div>
+                </div>
+                <div className="max-h-[50vh] overflow-auto rounded border border-border divide-y divide-border">
+                  {libFiles.length === 0 && <p className="p-3 text-sm text-muted-foreground">No .tendies files found.</p>}
+                  {libFiles.map((f) => {
+                    const done = isLibImported(f);
+                    const checked = libSelected.includes(f.path);
+                    return (
+                      <label key={f.path} className="flex items-center gap-3 px-3 py-2 text-sm cursor-pointer hover:bg-muted/50">
+                        <Checkbox
+                          checked={checked}
+                          onCheckedChange={(v) => setLibSelected((prev) => (v ? [...prev, f.path] : prev.filter((x) => x !== f.path)))}
+                        />
+                        <span className="flex-1 truncate">{f.path}</span>
+                        <span className="text-xs text-muted-foreground whitespace-nowrap">{(f.size / 1048576).toFixed(1)} MB</span>
+                        {done && <span className="text-xs px-1.5 py-0.5 rounded bg-secondary text-secondary-foreground">Imported</span>}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setLibOpen(false)}>Cancel</Button>
+              {libInfo?.configured && libInfo.exists && (
+                <Button onClick={importFromLibrary} disabled={libSelected.length === 0 || !!batch?.running}>
+                  Import {libSelected.length}
+                </Button>
+              )}
             </DialogFooter>
           </DialogContent>
         </Dialog>

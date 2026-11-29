@@ -18,7 +18,7 @@ jobs:
     runs-on: windows-latest
     env:
       NODE_VERSION: 20.18.1
-      TAG: ${{ github.event.inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || 'v0.3.4-local' }}
+      TAG: ${{ github.event.inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || 'v0.3.5-local' }}
     defaults:
       run:
         shell: pwsh
@@ -83,6 +83,9 @@ jobs:
           $dir = (Get-ChildItem dist -Directory | Select-Object -First 1).FullName
           if (-not $dir) { Expand-Archive (Get-ChildItem dist/*.zip | Select-Object -First 1).FullName -DestinationPath smoke; $dir = (Get-ChildItem smoke -Directory | Select-Object -First 1).FullName }
           $env:PORT = '3000'; $env:HOSTNAME = '0.0.0.0'
+          New-Item -ItemType Directory -Force "$dir/smoke-lib/Sub" | Out-Null
+          Set-Content "$dir/smoke-lib/Sub/one.tendies" 'x'
+          Set-Content "$dir/library.txt" "$dir\smoke-lib"
           $p = Start-Process -FilePath "$dir/node.exe" -ArgumentList "launcher.js" -WorkingDirectory $dir -PassThru -NoNewWindow
           Start-Sleep -Seconds 8
           $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1).IPAddress
@@ -93,6 +96,9 @@ jobs:
               catch { Write-Host "$h$path FAILED: $($_.Exception.Message)"; $fail = $true }
             }
           }
+          try { $l = Invoke-RestMethod "http://127.0.0.1:3000/api/library"; Write-Host "library files: $($l.files.path -join ',')"; if ($l.files.path -notcontains 'Sub/one.tendies') { $fail = $true } } catch { Write-Host "library list FAILED"; $fail = $true }
+          try { $r = Invoke-WebRequest "http://127.0.0.1:3000/api/library/file?path=Sub/one.tendies" -UseBasicParsing; Write-Host "library file -> $($r.StatusCode)" } catch { Write-Host "library file FAILED"; $fail = $true }
+          try { Invoke-WebRequest "http://127.0.0.1:3000/api/library/file?path=../server.js" -UseBasicParsing | Out-Null; Write-Host "traversal NOT blocked"; $fail = $true } catch { Write-Host "traversal blocked" }
           # A second launch must stop the leftover server from the same folder and take over the port.
           $p2 = Start-Process -FilePath "$dir/node.exe" -ArgumentList "launcher.js" -WorkingDirectory $dir -PassThru -NoNewWindow
           Start-Sleep -Seconds 10
@@ -100,6 +106,7 @@ jobs:
           try { $r = Invoke-WebRequest "http://127.0.0.1:3000/" -UseBasicParsing -TimeoutSec 20; Write-Host "second launch -> $($r.StatusCode)" } catch { Write-Host "second launch FAILED"; $fail = $true }
           Stop-Process -Id $p2.Id -Force -ErrorAction SilentlyContinue
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Remove-Item -Recurse -Force "$dir/smoke-lib", "$dir/library.txt" -ErrorAction SilentlyContinue
           if ($fail) { exit 1 }
 
       - name: Release notes
@@ -117,6 +124,7 @@ jobs:
             '- Imported CAs no longer get an opaque grey root background.'
             ''
             '- Google Drive sync removed; local login (admin, empty password) replaces cloud sign-in.'
+            '- Import from library folder: set your .tendies folder in library.txt (created on first run, default D:\TendiesWallpaper), then Projects > Import > Import from library folder lists every file, marks ones already imported and imports the ticked ones.'
             '- Fixed packaging: static files (icons, templates, videos) were nested in public/public and returned 404.'
             '- Closing the CAPlayground window (or Ctrl+C) stops the server; a leftover server from the same folder is stopped on the next launch.'
             '- LAN access over plain HTTP: server listens on 0.0.0.0:3000. Storage detection now tells an insecure HTTP origin (IndexedDB used) apart from a browser without OPFS.'

@@ -5,6 +5,7 @@
 // - a leftover CAPlayground server from this same folder still holding the port is stopped first;
 //   a port held by any other program is left alone and reported.
 const { execFileSync } = require('child_process');
+const fs = require('fs');
 const path = require('path');
 
 process.chdir(__dirname);
@@ -35,6 +36,27 @@ for (const o of portOwners()) {
     process.exit(1);
   }
 }
+
+// Library folder for "Import from library folder": first non-comment line of library.txt.
+const libFile = path.join(__dirname, 'library.txt');
+if (!fs.existsSync(libFile)) {
+  try {
+    fs.writeFileSync(libFile, [
+      '# Folder with your .tendies files (subfolders up to 4 levels are included).',
+      '# Put one path on its own line, save, and restart CAPlayground. Lines starting with # are ignored.',
+      'D:\\TendiesWallpaper',
+      '',
+    ].join('\r\n'));
+  } catch {}
+}
+try {
+  const line = fs.readFileSync(libFile, 'utf8').split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.startsWith('#'));
+  if (line) {
+    process.env.TENDIES_DIR = line.replace(/^"(.*)"$/, '$1');
+    const ok = fs.existsSync(process.env.TENDIES_DIR);
+    console.log(`Library folder: ${process.env.TENDIES_DIR}${ok ? '' : '  (not found - edit library.txt)'}`);
+  }
+} catch {}
 
 let stopping = false;
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) {
