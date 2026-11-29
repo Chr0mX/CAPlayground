@@ -1,11 +1,21 @@
 """Compares a tendies_kit .tendies with CAPlayground's re-export. Usage:
 compare.py ORIGINAL EXPORTED [layer:attr:value]   (the optional edit is expected to be the only CAML change)"""
+import re
 import sys
 import zipfile
 import xml.etree.ElementTree as ET
 
 NS = "{http://www.apple.com/CoreAnimation/1.0}"
 LAYER_ATTRS = ("bounds", "position", "opacity", "zPosition", "anchorPoint", "transform", "backgroundColor")
+
+
+def transform(v):
+    """Drops identity rotations; CAPlayground writes all three axes even when they are zero."""
+    if v is None:
+        return None
+    v = re.sub(r"rotate\(0(?:\.0+)?deg(?:,\s*[-\d.]+){0,3}\)", "", v)
+    v = re.sub(r"scale\(1(?:\.0+)?,\s*1(?:\.0+)?(?:,\s*1(?:\.0+)?)?\)", "", v)
+    return " ".join(v.split()) or None
 
 
 def num(v):
@@ -39,7 +49,11 @@ def caml_facts(text):
         if tag not in ("CALayer", "CATransformLayer", "CAEmitterLayer", "CAReplicatorLayer"):
             continue
         for a in LAYER_ATTRS:
-            if el.get(a) is not None:
+            if a == "transform":
+                t = transform(el.get(a))
+                if t:
+                    facts[(name, a)] = t
+            elif el.get(a) is not None:
                 facts[(name, a)] = num(el.get(a))
         img = el.find(f"{NS}contents/{NS}CGImage")
         if img is not None:

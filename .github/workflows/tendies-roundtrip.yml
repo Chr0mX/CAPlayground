@@ -31,15 +31,13 @@ jobs:
       - name: Round-trip through CAPlayground import/export
         working-directory: apps/web
         run: |
-          set +e
           fail=0
-          for s in single duo; do
-            npx tsx tests/tendies-roundtrip/roundtrip.ts ../../samples/$s.tendies ../../samples/$s.out.tendies || fail=1
-            python tests/tendies-roundtrip/compare.py ../../samples/$s.tendies ../../samples/$s.out.tendies || fail=1
-            npx tsx tests/tendies-roundtrip/roundtrip.ts ../../samples/$s.tendies ../../samples/$s.edit.tendies "Girl:opacity:0.5" || true
-          done
-          npx tsx tests/tendies-roundtrip/roundtrip.ts ../../samples/single.tendies ../../samples/single.edit.tendies "Girl:opacity:0.5" && \
-            python tests/tendies-roundtrip/compare.py ../../samples/single.tendies ../../samples/single.edit.tendies "Girl:opacity:0.5" || fail=1
+          rt() { npx tsx tests/tendies-roundtrip/roundtrip.ts "../../samples/$1.tendies" "../../samples/$2.tendies" ${3:+"$3"} \
+                   && python tests/tendies-roundtrip/compare.py "../../samples/$1.tendies" "../../samples/$2.tendies" ${3:+"$3"} || fail=1; }
+          rt single single.out
+          rt single single.edit "Girl:opacity:0.5"
+          rt duo duo.out
+          rt duo duo.edit "Girl ONE:opacity:0.5"
           exit $fail
       - uses: actions/upload-artifact@v4
         if: always()

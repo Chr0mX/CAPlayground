@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { isBackgroundRootName } from "@/lib/ca/wallpaper-names";
 import { AnyLayer, ShapeLayer, Size, TransformLayer, Vec2 } from '@/lib/ca/types';
 import { LayerContextMenu } from '../../layer-context-menu';
 import { EmitterCanvas } from '../../emitter/EmitterCanvas';
@@ -171,7 +172,7 @@ export function LayerRenderer({
     ...(typeof layer.cornerRadius === 'number' ? { borderRadius: layer.cornerRadius } : {}),
     overflow: layer.masksToBounds ? 'hidden' : 'visible',
     mixBlendMode: blendModes[layer.blendMode || 'normalBlendMode']?.css ?? 'normal',
-    zIndex: layer.name === 'BACKGROUND' ? -1 : 0,
+    zIndex: isBackgroundRootName(layer.name) ? -1 : 0,
   };
 
   if (layer.filters) {

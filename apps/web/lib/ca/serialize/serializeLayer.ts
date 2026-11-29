@@ -1,4 +1,5 @@
 import { degToRad, hexToForegroundColor } from "@/lib/utils";
+import { isBackgroundRootName } from "../wallpaper-names";
 import { Animations, AnyLayer, CAProject, EmitterLayer, GyroParallaxDictionary, KeyPath, ReplicatorLayer, TextLayer, VideoLayer } from "../types";
 import { CAML_NS } from "./serializeCAML";
 import { findById } from "@/lib/editor/layer-utils";
@@ -459,7 +460,7 @@ export function serializeLayer(
       nsDict.appendChild(title);
 
       const path = findPathToByName(layer.children || [], dict.layerName);
-      const view = path?.some((l) => l.name === 'BACKGROUND') ? 'Background' : 'Floating';
+      const view = path?.some((l) => isBackgroundRootName(l.name)) ? 'Background' : 'Floating';
       const viewEl = doc.createElementNS(CAML_NS, 'view');
       viewEl.setAttribute('type', 'string');
       viewEl.setAttribute('value', view);
@@ -476,7 +477,7 @@ export function serializeLayer(
     for (const dict of stateOverridesInput?.Locked ?? []) {
       const currentLayer = findById(layer.children || [], dict.targetId);
       const path = findPathTo(layer.children || [], dict.targetId);
-      const view = path?.some((l) => l.name === 'BACKGROUND') ? 'Background' : 'Floating';
+      const view = path?.some((l) => isBackgroundRootName(l.name)) ? 'Background' : 'Floating';
       if (!currentLayer) continue;
       const nsDict = doc.createElementNS(CAML_NS, 'NSDictionary');
       const image = doc.createElementNS(CAML_NS, 'image');

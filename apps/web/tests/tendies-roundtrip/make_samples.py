@@ -24,7 +24,7 @@ def scene():
     sky = tk.image_layer("Sky", "sky.png", w=tk.S)
     sky.parallax = 18
     sky.state("opacity", 1.0, 0.8, 0.3)
-    dust = tk.group("Dust", w=400, h=400)
+    dust = tk.group("Dust", kind="CAEmitterLayer", w=400, h=400)
     dust.emitter = dict(size=(400, 400), mode="volume", render="additive", cells=[dict(
         name="Mote", birthRate=4, lifetime=6, lifetimeRange=2, velocity=12, velocityRange=6, scale=0.4,
         scaleRange=0.2, alphaSpeed=-0.1, spinRange=1, color=(1, 1, 1), alpha=0.8, img="mote.png")])
