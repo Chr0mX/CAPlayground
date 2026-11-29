@@ -1219,7 +1219,7 @@ function ProjectsContent() {
 
   // Sequential mass import of .tendies files (paste, drop, multi-select or library folder).
   // Items are fetched one at a time so a large library is never held in memory all at once.
-  type BatchItem = { name: string; get: () => Promise<File>; onImported?: (projectId: string) => void };
+  type BatchItem = { name: string; get: () => Promise<File>; onImported?: (projectId: string) => void | Promise<void> };
   const runTendiesBatch = async (items: BatchItem[], skipped: { name: string; error: string }[] = []) => {
     if (batch?.running) return;
     const failures: { name: string; error: string }[] = [...skipped];
@@ -1230,7 +1230,7 @@ function ProjectsContent() {
       setBatch((b) => b && { ...b, current: it.name, done: i });
       try {
         const id = await importTendiesFile(await it.get());
-        it.onImported?.(id);
+        await it.onImported?.(id);
         ok++;
       } catch (err) {
         console.error('Tendies import failed', it.name, err);
@@ -1275,7 +1275,7 @@ function ProjectsContent() {
   };
   const isLibImported = (f: LibraryFile, rec = libImported) => {
     const r = rec[f.path];
-    return !!r && r.size === f.size && r.mtimeMs === f.mtimeMs && projectsArray.some((p) => p.id === r.projectId);
+    return !!r && r.size === f.size && projectsArray.some((p) => p.id === r.projectId);
   };
 
   const openLibrary = async () => {
@@ -1285,12 +1285,26 @@ function ProjectsContent() {
     try {
       const res = await fetch('/api/library', { cache: 'no-store' });
       const data = await res.json();
+      // The project itself records which library file it came from (__source__/library.json), so the
+      // "Imported" marks survive a refresh even if localStorage was cleared; localStorage is only a cache.
       const rec = readLibImported();
+      const { listProjects: lp, getFile: gf } = await import('@/lib/storage');
+      for (const p of await lp()) {
+        try {
+          const f = await gf(p.id, '__source__/library.json');
+          if (f && f.type === 'text') {
+            const m = JSON.parse(String(f.data));
+            if (m?.path) rec[m.path] = { size: Number(m.size), mtimeMs: Number(m.mtimeMs), projectId: p.id };
+          }
+        } catch {}
+      }
+      try { localStorage.setItem(LIB_KEY, JSON.stringify(rec)); } catch {}
       setLibImported(rec);
       setLibInfo({ configured: !!data.configured, root: data.root, exists: data.exists, truncated: data.truncated });
       const files: LibraryFile[] = Array.isArray(data.files) ? data.files : [];
       setLibFiles(files);
-      setLibSelected(files.filter((f) => !isLibImported(f, rec)).map((f) => f.path));
+      const ids = new Set((await lp()).map((p) => p.id));
+      setLibSelected(files.filter((f) => { const r = rec[f.path]; return !(r && r.size === f.size && ids.has(r.projectId)); }).map((f) => f.path));
     } catch (e: any) {
       setLibInfo({ configured: false, error: e?.message || 'Could not reach the server' });
       setLibFiles([]);
@@ -1312,7 +1326,8 @@ function ProjectsContent() {
         const blob = await res.blob();
         return new File([blob], f.path.split('/').pop() || 'wallpaper.tendies', { type: 'application/octet-stream' });
       },
-      onImported: (projectId) => {
+      onImported: async (projectId) => {
+        try { await putTextFile(projectId, '__source__/library.json', JSON.stringify({ path: f.path, size: f.size, mtimeMs: f.mtimeMs })); } catch {}
         const rec = readLibImported();
         rec[f.path] = { size: f.size, mtimeMs: f.mtimeMs, projectId };
         try { localStorage.setItem(LIB_KEY, JSON.stringify(rec)); } catch {}
