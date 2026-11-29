@@ -1,0 +1,48 @@
+name: Tendies round-trip
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  roundtrip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: iceorange-dev/tendies-wallpaper-skill
+          path: kit
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: pip install numpy Pillow opencv-python-headless
+      - name: Build samples with tendies_kit
+        run: python apps/web/tests/tendies-roundtrip/make_samples.py "$PWD/kit" "$PWD/samples"
+      - name: Install
+        working-directory: apps/web
+        run: npm ci && npm i --no-save tsx@4 jsdom@25
+      - name: Round-trip through CAPlayground import/export
+        working-directory: apps/web
+        run: |
+          set +e
+          fail=0
+          for s in single duo; do
+            npx tsx tests/tendies-roundtrip/roundtrip.ts ../../samples/$s.tendies ../../samples/$s.out.tendies || fail=1
+            python tests/tendies-roundtrip/compare.py ../../samples/$s.tendies ../../samples/$s.out.tendies || fail=1
+            npx tsx tests/tendies-roundtrip/roundtrip.ts ../../samples/$s.tendies ../../samples/$s.edit.tendies "Girl:opacity:0.5" || true
+          done
+          npx tsx tests/tendies-roundtrip/roundtrip.ts ../../samples/single.tendies ../../samples/single.edit.tendies "Girl:opacity:0.5" && \
+            python tests/tendies-roundtrip/compare.py ../../samples/single.tendies ../../samples/single.edit.tendies "Girl:opacity:0.5" || fail=1
+          exit $fail
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: roundtrip-samples
+          path: samples/*.tendies

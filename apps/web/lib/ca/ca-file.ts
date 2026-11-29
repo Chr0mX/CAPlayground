@@ -46,6 +46,8 @@ export type TendiesBundle = {
   floating?: Omit<CAProjectBundle, 'project'>;
   background?: Omit<CAProjectBundle, 'project'>;
   wallpaper?: Omit<CAProjectBundle, 'project'>;
+  /** Set for single-CA wallpapers: where the bundle lives in the zip and its original CAML. */
+  source?: { caDir: string; caml?: string };
 };
 
 // Import a .zip containing both Background.ca and Floating.ca. If both are not present, throw an error.
@@ -640,6 +642,18 @@ export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
   const background = backgroundPath ? await readCADir(backgroundPath) : undefined;
   const wallpaper = wallpaperPath ? await readCADir(wallpaperPath) : undefined;
 
+  let source: TendiesBundle['source'];
+  if (wallpaperPath && !floatingPath && !backgroundPath) {
+    let caml: string | undefined;
+    try {
+      const lower = wallpaperPath.toLowerCase();
+      const hit = paths.find(p => p.toLowerCase() === lower + 'main.caml')
+        || paths.find(p => p.toLowerCase().startsWith(lower) && /\.caml$/i.test(p) && !/assetmanifest\.caml$/i.test(p));
+      if (hit) caml = await zip.file(hit)?.async('string');
+    } catch { }
+    source = { caDir: wallpaperPath, caml };
+  }
+
   const anyRoot = (floating?.root || background?.root || wallpaper?.root) as AnyLayer | undefined;
   const width = Math.max(0, anyRoot?.size?.w || 390);
   const height = Math.max(0, anyRoot?.size?.h || 844);
@@ -650,5 +664,6 @@ export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
     floating,
     background,
     wallpaper,
+    source,
   };
 }
