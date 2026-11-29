@@ -19,7 +19,7 @@ async function main() {
   const { buildFromTendiesSource, extractRootStyle, needsStylePassthrough } = await import('../../lib/ca/tendies-source');
 
   const bytes = readFileSync(input);
-  const blob = new Blob([bytes]);
+  const blob = new Uint8Array(bytes) as unknown as Blob; // JSZip in Node reads bytes, not Blob
   const tendies = await unpackTendies(blob);
   if (!tendies.wallpaper || !tendies.source) throw new Error('expected a single-CA wallpaper with a source shell');
 
@@ -59,7 +59,7 @@ async function main() {
 
   const caFiles: Array<{ path: string; data: Uint8Array | string }> = [{ path: 'main.caml', data: caml }];
   for (const [filename, a] of Object.entries(doc.assets || {}) as any) {
-    caFiles.push({ path: `assets/${filename}`, data: new Uint8Array(await (a.data as Blob).arrayBuffer()) });
+    caFiles.push({ path: `assets/${filename}`, data: a.data instanceof Uint8Array ? a.data : new Uint8Array(await (a.data as Blob).arrayBuffer()) });
   }
   caFiles.push({ path: 'index.xml', data: '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n  <key>rootDocument</key>\n  <string>main.caml</string>\n</dict>\n</plist>' });
 
