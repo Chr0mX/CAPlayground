@@ -23,7 +23,7 @@ import {
   AlertDialogCancel,
   AlertDialogAction,
 } from "@/components/ui/alert-dialog";
-import { Trash2, Edit3, Plus, Folder, ArrowLeft, Check, Upload, ArrowRight, SlidersHorizontal, HardDrive, Cloud, MoreVertical, Smartphone, Grid3x3, List } from "lucide-react";
+import { Trash2, Edit3, Plus, Folder, ArrowLeft, Check, Upload, ArrowRight, SlidersHorizontal, HardDrive, MoreVertical, Grid3x3, List } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { getDevicesByCategory } from "@/lib/devices";
@@ -41,7 +41,7 @@ type TendiesBundle = {
   background?: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any };
   wallpaper?: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any };
 };
-import { ensureUniqueProjectName, createProject, updateProject, deleteProject, getProject, listFiles, listProjects, putBlobFile, putTextFile, isUsingOPFS } from "@/lib/storage";
+import { ensureUniqueProjectName, createProject, updateProject, deleteProject, getProject, listFiles, listProjects, putBlobFile, putTextFile, isUsingOPFS, getStorageInfo, listBrowserOnlyProjects, copyBrowserProjectToDisk, type StorageInfo, type StorageProject } from "@/lib/storage";
 import { blendModes } from "@/lib/blending";
 import {
   Select,
@@ -274,6 +274,11 @@ function ProjectsContent() {
   const searchParams = useSearchParams();
   const [projects, setProjects] = useState<Project[]>([]);
   const [storageFallback, setStorageFallback] = useState<boolean>(false);
+  const [storageInsecure, setStorageInsecure] = useState<boolean>(false);
+  const [storageInfo, setStorageInfo] = useState<StorageInfo | null>(null);
+  const [browserOnly, setBrowserOnly] = useState<StorageProject[]>([]);
+  const [copyState, setCopyState] = useState<{ done: number; total: number; failed: string[] } | null>(null);
+  const [copyResult, setCopyResult] = useState<string | null>(null);
 
   useEffect(() => {
     document.title = "CAPlayground - Projects";
@@ -312,7 +317,6 @@ function ProjectsContent() {
 
   const [query, setQuery] = useState("");
   const [dateFilter, setDateFilter] = useState<"all" | "7" | "30" | "year">("all");
-  const [locationFilter, setLocationFilter] = useState<"all" | "device" | "cloud" | "both">("all");
   const [sortBy, setSortBy] = useState<"recent" | "oldest" | "name-asc" | "name-desc">("recent");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const PAGE_SIZE = 8;
@@ -320,19 +324,9 @@ function ProjectsContent() {
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   const projectsArray = Array.isArray(projects) ? projects : [];
-  const [cloudProjects, setCloudProjects] = useState<any[]>([]);
-  const [loadingCloud, setLoadingCloud] = useState(false);
-  const [cloudFetched, setCloudFetched] = useState(false);
-  const [syncStatus, setSyncStatus] = useState<Record<string, any>>({});
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [syncProgress, setSyncProgress] = useState({ current: 0, total: 0, projectName: '' });
-  const [syncResultOpen, setSyncResultOpen] = useState(false);
-  const [syncResultMessage, setSyncResultMessage] = useState('');
-  const [deleteOptionsOpen, setDeleteOptionsOpen] = useState(false);
-  const [deleteFromDevice, setDeleteFromDevice] = useState(true);
-  const [deleteFromCloud, setDeleteFromCloud] = useState(false);
-  const [projectToDelete, setProjectToDelete] = useState<any>(null);
   const [messageDialogOpen, setMessageDialogOpen] = useState(false);
+  const [batch, setBatch] = useState<null | { running: boolean; total: number; done: number; current: string; ok: number; failures: { name: string; error: string }[] }>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
   const [messageDialogTitle, setMessageDialogTitle] = useState('');
   const [messageDialogContent, setMessageDialogContent] = useState('');
 
@@ -355,124 +349,43 @@ function ProjectsContent() {
     setIsImportLinkDialogOpen(true);
   }, [searchParams]);
 
-  const fetchCloudProjects = async () => {
-    try {
-      setLoadingCloud(true);
-      const { getSupabaseBrowserClient } = await import("@/lib/supabase");
-      const supabase = getSupabaseBrowserClient();
-      const { data: { session } } = await supabase.auth.getSession();
-      
-      if (!session) {
-        setCloudProjects([]);
-        return;
-      }
-
-      const response = await fetch('/api/drive/list', {
-        headers: {
-          'Authorization': `Bearer ${session.access_token}`
-        }
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-
-        const syncData = JSON.parse(localStorage.getItem('caplayground-sync') || '{}');
-        
-        const cloudProjs = (data.files || []).map((file: any) => {
-          const projectEntry = Object.entries(syncData).find(
-            ([_, meta]: [string, any]) => meta.driveFileId === file.id
-          );
-          
-          const projectId = projectEntry ? projectEntry[0] : null;
-          const projectName = file.name.replace('.ca.zip', '');
-          
-          return {
-            id: projectId || file.id,
-            name: projectName,
-            driveFileId: file.id,
-            driveFileName: file.name,
-            createdAt: file.createdTime,
-            isCloudOnly: !projectId
-          };
-        });
-        
-        setCloudProjects(cloudProjs);
-        setCloudFetched(true);
-      }
-    } catch (error) {
-      console.error('Failed to fetch cloud projects:', error);
-    } finally {
-      setLoadingCloud(false);
+  // Copies projects that are still only in this browser's storage into the PC projects folder.
+  // The browser copies are left untouched.
+  const copyBrowserProjects = async () => {
+    const list = browserOnly;
+    if (!list.length || copyState) return;
+    const failed: string[] = [];
+    setCopyState({ done: 0, total: list.length, failed });
+    for (let i = 0; i < list.length; i++) {
+      try { await copyBrowserProjectToDisk(list[i]); }
+      catch (e: any) { failed.push(`${list[i].name}: ${e?.message || e}`); }
+      setCopyState({ done: i + 1, total: list.length, failed: [...failed] });
     }
+    const all = await listProjects();
+    setProjects(all.map(p => ({ id: p.id, name: p.name, createdAt: p.createdAt, width: p.width, height: p.height })));
+    setBrowserOnly(await listBrowserOnlyProjects().catch(() => []));
+    setCopyResult(failed.length
+      ? `Copied ${list.length - failed.length} of ${list.length}. Failed: ${failed.join('; ')}`
+      : `Copied ${list.length} project${list.length === 1 ? '' : 's'} to the PC folder. The browser copies were kept.`);
+    setCopyState(null);
   };
 
-  const getMergedProjects = () => {
-    const merged: any[] = [];
-    const processedIds = new Set<string>();
-
-    projectsArray.forEach(localProj => {
-      const cloudProj = cloudProjects.find(cp => cp.id === localProj.id);
-      const sync = syncStatus[localProj.id];
-      
-      let storageLocation = 'Device';
-      let needsSync = false;
-      
-      if (cloudProj) {
-        storageLocation = 'Device and Cloud';
-        if (sync && sync.lastModifiedAt && sync.lastSyncedAt) {
-          needsSync = new Date(sync.lastModifiedAt) > new Date(sync.lastSyncedAt);
-        }
-      }
-      
-      merged.push({
-        ...localProj,
-        storageLocation,
-        needsSync,
-        driveFileId: sync?.driveFileId || cloudProj?.driveFileId,
-        isLocal: true
-      });
-      processedIds.add(localProj.id);
-    });
-
-    cloudProjects.forEach(cloudProj => {
-      if (!processedIds.has(cloudProj.id)) {
-        merged.push({
-          ...cloudProj,
-          storageLocation: 'Cloud',
-          needsSync: false,
-          isLocal: false,
-          isCloudOnly: true
-        });
-      }
-    });
-
-    return merged;
-  };
-
+  // Local-only build: every project lives on this device.
   const [mergedProjects, setMergedProjects] = useState<any[]>([]);
 
   useEffect(() => {
-    const merged = getMergedProjects();
-    setMergedProjects(merged);
-  }, [projectsArray.length, cloudProjects.length, Object.keys(syncStatus).length]);
-
-  useEffect(() => {
-    const syncData = JSON.parse(localStorage.getItem('caplayground-sync') || '{}');
-    setSyncStatus(syncData);
+    setMergedProjects(projectsArray.map((p) => ({ ...p, storageLocation: 'Device', isLocal: true })));
   }, [projects]);
-
-  useEffect(() => {
-    if (projects && projects.length > 0 && !loadingCloud && !cloudFetched) {
-      fetchCloudProjects();
-    }
-  }, [projects, cloudFetched]);
 
   useEffect(() => {
     (async () => {
       try {
         try {
-          const using = await isUsingOPFS();
-          setStorageFallback(!using);
+          const info = await getStorageInfo();
+          setStorageInfo(info);
+          setStorageFallback(info.backend === 'idb');
+          setStorageInsecure(info.opfs === 'insecure-context');
+          if (info.backend === 'disk') listBrowserOnlyProjects().then(setBrowserOnly).catch(() => {});
         } catch {}
 
         const ls = typeof window !== 'undefined' ? localStorage.getItem('caplayground-projects') : null;
@@ -599,10 +512,8 @@ function ProjectsContent() {
   useEffect(() => {
     (async () => {
       try {
-        const { getSupabaseBrowserClient } = await import("@/lib/supabase");
-        const supabase = getSupabaseBrowserClient();
-        const { data } = await supabase.auth.getSession();
-        const hasSession = !!data.session;
+        const { isSignedIn: localIsSignedIn } = await import("@/lib/local-auth");
+        const hasSession = localIsSignedIn();
         setIsSignedIn(hasSession);
         try {
           const accepted = localStorage.getItem("caplayground-tos-accepted") === "true";
@@ -650,15 +561,7 @@ function ProjectsContent() {
       }
     };
 
-    const matchesLocation = (location: string) => {
-      if (locationFilter === "all") return true;
-      if (locationFilter === "device") return location === "Device";
-      if (locationFilter === "cloud") return location === "Cloud";
-      if (locationFilter === "both") return location === "Device and Cloud";
-      return true;
-    };
-
-    const arr = mergedProjects.filter((p) => matchesQuery(p.name) && inDateRange(p.createdAt) && matchesLocation(p.storageLocation));
+    const arr = mergedProjects.filter((p) => matchesQuery(p.name) && inDateRange(p.createdAt));
 
     const sorted = [...arr].sort((a, b) => {
       if (sortBy === "recent") {
@@ -672,11 +575,11 @@ function ProjectsContent() {
       return 0;
     });
     return sorted;
-  }, [mergedProjects, query, dateFilter, locationFilter, sortBy]);
+  }, [mergedProjects, query, dateFilter, sortBy]);
 
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
-  }, [query, dateFilter, locationFilter, sortBy, mergedProjects.length]);
+  }, [query, dateFilter, sortBy, mergedProjects.length]);
 
   useEffect(() => {
     const el = sentinelRef.current;
@@ -885,64 +788,8 @@ function ProjectsContent() {
     
     if (!project) return;
 
-    if (project.storageLocation === 'Device and Cloud') {
-      setProjectToDelete(project);
-      setDeleteFromDevice(true);
-      setDeleteFromCloud(false);
-      setDeleteOptionsOpen(true);
-    } else {
-      setPendingDeleteId(project.id);
-      setIsDeleteOpen(true);
-    }
-  };
-
-  const performDeleteWithOptions = async () => {
-    if (!projectToDelete) return;
-    
-    try {
-      if (deleteFromDevice) {
-        await deleteProject(projectToDelete.id);
-        const idbList = await listProjects();
-        setProjects(idbList.map(p => ({ id: p.id, name: p.name, createdAt: p.createdAt, width: p.width, height: p.height })));
-      }
-      
-      if (deleteFromCloud && projectToDelete.driveFileId) {
-        const { getSupabaseBrowserClient } = await import("@/lib/supabase");
-        const supabase = getSupabaseBrowserClient();
-        const { data: { session } } = await supabase.auth.getSession();
-        
-        if (session) {
-          try {
-            const response = await fetch('/api/drive/delete', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${session.access_token}`
-              },
-              body: JSON.stringify({ fileId: projectToDelete.driveFileId })
-            });
-            
-            if (response.ok) {
-              const syncData = JSON.parse(localStorage.getItem('caplayground-sync') || '{}');
-              delete syncData[projectToDelete.id];
-              localStorage.setItem('caplayground-sync', JSON.stringify(syncData));
-              
-              setCloudFetched(false);
-              fetchCloudProjects();
-            }
-          } catch (error) {
-            console.error('Failed to delete from cloud:', error);
-          }
-        }
-      }
-      
-      setDeleteOptionsOpen(false);
-      setProjectToDelete(null);
-      setDeleteFromDevice(true);
-      setDeleteFromCloud(false);
-    } catch (error) {
-      console.error('Delete error:', error);
-    }
+    setPendingDeleteId(project.id);
+    setIsDeleteOpen(true);
   };
 
   const toggleSelectMode = () => {
@@ -959,242 +806,8 @@ function ProjectsContent() {
     );
   };
 
-  const syncProjects = async (projectIds: string[]) => {
-    if (projectIds.length === 0) return;
-    
-    try {
-      setIsSyncing(true);
-      setSyncProgress({ current: 0, total: projectIds.length, projectName: '' });
-
-      const { getSupabaseBrowserClient } = await import("@/lib/supabase");
-      const supabase = getSupabaseBrowserClient();
-      const { data: { session } } = await supabase.auth.getSession();
-      
-      if (!session) {
-        setSyncResultMessage('Please sign in to sync to Google Drive');
-        setSyncResultOpen(true);
-        return;
-      }
-
-      const JSZip = (await import('jszip')).default;
-      const { getProject, listFiles } = await import('@/lib/storage');
-
-      const projectsData = [];
-      for (let i = 0; i < projectIds.length; i++) {
-        const projectId = projectIds[i];
-        try {
-          const project = await getProject(projectId);
-          if (!project) continue;
-
-          setSyncProgress({ current: i, total: projectIds.length, projectName: project.name });
-
-          const folderName = `${project.name}.ca`;
-          const files = await listFiles(projectId, folderName);
-          
-          const zip = new JSZip();
-          
-          zip.file('metadata.json', JSON.stringify({
-            id: project.id,
-            name: project.name,
-            width: project.width,
-            height: project.height,
-            createdAt: project.createdAt,
-            uploadedAt: new Date().toISOString()
-          }));
-
-          for (const file of files) {
-            const relativePath = file.path.replace(`${folderName}/`, '');
-            if (file.type === 'text' && typeof file.data === 'string') {
-              zip.file(relativePath, file.data);
-            } else if (file.type === 'blob' && file.data instanceof ArrayBuffer) {
-              zip.file(relativePath, file.data);
-            }
-          }
-
-          const zipBase64 = await zip.generateAsync({ type: 'base64' });
-          
-          projectsData.push({
-            id: projectId,
-            name: project.name,
-            zipData: zipBase64
-          });
-        } catch (error: any) {
-          console.error(`Failed to prepare project ${projectId}:`, error);
-        }
-      }
-
-      if (projectsData.length === 0) {
-        setSyncResultMessage('No projects could be prepared for sync');
-        setSyncResultOpen(true);
-        return;
-      }
-
-      setSyncProgress({ current: projectIds.length, total: projectIds.length, projectName: 'Uploading...' });
-
-      const response = await fetch('/api/drive/upload', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${session.access_token}`
-        },
-        body: JSON.stringify({ projects: projectsData })
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        const errorMsg = data.error || 'Upload failed';
-        throw new Error(errorMsg);
-      }
-
-      if (data.results && Array.isArray(data.results)) {
-        const syncData = JSON.parse(localStorage.getItem('caplayground-sync') || '{}');
-        const now = new Date().toISOString();
-        
-        let updatedCount = 0;
-        let createdCount = 0;
-        
-        for (const result of data.results) {
-          if (result.success && result.projectId && result.fileId) {
-            syncData[result.projectId] = {
-              driveFileId: result.fileId,
-              lastSyncedAt: now,
-              lastModifiedAt: now,
-              fileName: result.fileName
-            };
-            
-            if (result.updated) {
-              updatedCount++;
-            } else {
-              createdCount++;
-            }
-          }
-        }
-        localStorage.setItem('caplayground-sync', JSON.stringify(syncData));
-        
-        let message = '';
-        if (updatedCount > 0 && createdCount > 0) {
-          message = `Updated ${updatedCount} and uploaded ${createdCount} new project${createdCount > 1 ? 's' : ''} to Google Drive!`;
-        } else if (updatedCount > 0) {
-          message = `Updated ${updatedCount} project${updatedCount > 1 ? 's' : ''} in Google Drive!`;
-        } else if (createdCount > 0) {
-          message = `Uploaded ${createdCount} new project${createdCount > 1 ? 's' : ''} to Google Drive!`;
-        } else {
-          message = `Successfully synced ${data.uploaded} of ${data.total} project${data.total > 1 ? 's' : ''} to Google Drive!`;
-        }
-        
-        setSyncResultMessage(message);
-      } else {
-        setSyncResultMessage(`Successfully synced ${data.uploaded} of ${data.total} project${data.total > 1 ? 's' : ''} to Google Drive!`);
-      }
-      
-      setSyncResultOpen(true);
-      
-      setCloudFetched(false);
-      fetchCloudProjects();
-
-    } catch (error: any) {
-      console.error('Upload error:', error);
-      setSyncResultMessage(`Failed to sync: ${error.message}`);
-      setSyncResultOpen(true);
-    } finally {
-      setIsSyncing(false);
-    }
-  };
-
-  const handleUploadToDrive = async () => {
-    await syncProjects(selectedIds);
-    setSelectedIds([]);
-    setIsSelectMode(false);
-    setUploadMode(false);
-  };
-
-  const syncSingleProject = async (projectId: string) => {
-    await syncProjects([projectId]);
-  };
-
-  const openProject = async (project: any) => {
-    if (project.isCloudOnly) {
-      try {
-        const { getSupabaseBrowserClient } = await import("@/lib/supabase");
-        const supabase = getSupabaseBrowserClient();
-        const { data: { session } } = await supabase.auth.getSession();
-        
-        if (!session) {
-          setSyncResultMessage('Please sign in to access cloud projects');
-          setSyncResultOpen(true);
-          return;
-        }
-        
-        setIsSyncing(true);
-        setSyncProgress({ current: 0, total: 1, projectName: 'Downloading...' });
-        
-        const response = await fetch('/api/drive/download', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${session.access_token}`
-          },
-          body: JSON.stringify({ fileId: project.driveFileId })
-        });
-        
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error);
-        
-        const JSZip = (await import('jszip')).default;
-        const { createProject, putTextFile, putBlobFile } = await import('@/lib/storage');
-        
-        const zipBuffer = Uint8Array.from(atob(data.zipData), c => c.charCodeAt(0));
-        const zip = await JSZip.loadAsync(zipBuffer);
-        const metadataFile = zip.file('metadata.json');
-        if (!metadataFile) throw new Error('Invalid project file');
-        
-        const metadataText = await metadataFile.async('text');
-        const metadata = JSON.parse(metadataText);
-        
-        await createProject({
-          id: metadata.id,
-          name: metadata.name,
-          width: metadata.width,
-          height: metadata.height,
-          createdAt: metadata.createdAt
-        });
-        
-        const folderName = `${metadata.name}.ca`;
-        await Promise.all(
-          Object.keys(zip.files).map(async (relativePath) => {
-            if (relativePath === 'metadata.json') return;
-            const file = zip.files[relativePath];
-            if (file.dir) return;
-            const fullPath = `${folderName}/${relativePath}`;
-            if (relativePath.endsWith('.caml') || relativePath.endsWith('.json')) {
-              const text = await file.async('text');
-              await putTextFile(metadata.id, fullPath, text);
-            } else {
-              const buffer = await file.async('arraybuffer');
-              await putBlobFile(metadata.id, fullPath, buffer);
-            }
-          })
-        );
-        
-        const syncData = JSON.parse(localStorage.getItem('caplayground-sync') || '{}');
-        syncData[metadata.id] = {
-          driveFileId: project.driveFileId,
-          lastSyncedAt: new Date().toISOString(),
-          lastModifiedAt: new Date().toISOString()
-        };
-        localStorage.setItem('caplayground-sync', JSON.stringify(syncData));
-        
-        setIsSyncing(false);
-        router.push(`/editor/${metadata.id}`);
-      } catch (error: any) {
-        setIsSyncing(false);
-        setSyncResultMessage(`Failed to download: ${error.message}`);
-        setSyncResultOpen(true);
-      }
-    } else {
-      router.push(`/editor/${project.id}`);
-    }
+  const openProject = (project: any) => {
+    router.push(`/editor/${project.id}`);
   };
 
   const handleImportClick = () => setIsImportDialogOpen(true);
@@ -1235,6 +848,12 @@ function ProjectsContent() {
     const height = Math.round(tendies.project.height);
 
     await createProject({ id, name, createdAt: new Date().toISOString(), width, height, gyroEnabled: !!tendies.wallpaper });
+    if (tendies.source) {
+      try {
+        const { saveTendiesSource } = await import('@/lib/ca/tendies-source');
+        await saveTendiesSource(id, blob, tendies.source.caDirs, tendies.source.caml);
+      } catch (err) { console.warn('Could not keep original tendies shell', err); }
+    }
     const folder = `${name}.ca`;
     const indexXml = `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n  <key>rootDocument</key>\n  <string>main.caml</string>\n</dict>\n</plist>`;
     const assetManifest = `<?xml version="1.0" encoding="UTF-8"?>\n\n<caml xmlns="http://www.apple.com/CoreAnimation/1.0">\n  <MicaAssetManifest>\n    <modules type="NSArray"/>\n  </MicaAssetManifest>\n</caml>`;
@@ -1249,7 +868,8 @@ function ProjectsContent() {
         type: 'basic',
         position: { x: Math.round(width / 2), y: Math.round(height / 2) },
         size: { w: width, h: height },
-        backgroundColor: root?.backgroundColor ?? '#e5e7eb',
+        // keep the original root colour; an invented default would paint Floating/Foreground opaque
+          backgroundColor: root?.backgroundColor,
         geometryFlipped: tendies.project.geometryFlipped,
         children: layers,
       } as any;
@@ -1319,6 +939,22 @@ function ProjectsContent() {
         await putTextFile(id, `${folder}/Background.ca/index.xml`, indexXml);
         await putTextFile(id, `${folder}/Background.ca/assetManifest.caml`, assetManifest);
       }
+      // Foreground.ca (layered wallpapers): only loaded into the editor when it has layers; an empty one
+      // stays as it is in the original package and is exported unchanged.
+      const fgRoot = tendies.foreground?.root as any;
+      if (tendies.foreground && Array.isArray(fgRoot?.children) && fgRoot.children.length > 0) {
+        const camlForeground = await mkCaml(tendies.foreground, 'Foreground');
+        await putTextFile(id, `${folder}/Foreground.ca/main.caml`, camlForeground);
+        await putTextFile(id, `${folder}/Foreground.ca/index.xml`, indexXml);
+        await putTextFile(id, `${folder}/Foreground.ca/assetManifest.caml`, assetManifest);
+        const fgAssets = (tendies.foreground.assets || {}) as Record<string, CAAsset>;
+        for (const [filename, asset] of Object.entries(fgAssets)) {
+          try {
+            const data = asset.data instanceof Blob ? asset.data : new Blob([asset.data as ArrayBuffer]);
+            await putBlobFile(id, `${folder}/Foreground.ca/assets/${filename}`, data);
+          } catch {}
+        }
+      }
     }
 
     const idbList = await listProjects();
@@ -1378,7 +1014,8 @@ function ProjectsContent() {
           type: 'basic',
           position: { x: Math.round((width||0)/2), y: Math.round((height||0)/2) },
           size: { w: width||0, h: height||0 },
-          backgroundColor: root?.backgroundColor ?? '#e5e7eb',
+          // keep the original root colour; an invented default would paint Floating/Foreground opaque
+          backgroundColor: root?.backgroundColor,
           geometryFlipped: ((dual?.project.geometryFlipped) ?? (bundle?.project.geometryFlipped ?? 0)) as 0|1,
           children: layers,
         } as any;
@@ -1475,11 +1112,8 @@ function ProjectsContent() {
     }
   };
 
-  const handleImportTendiesChange: React.ChangeEventHandler<HTMLInputElement> = async (e) => {
-    try {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      
+  // Imports one .tendies file into a new project and returns its id. Throws on failure.
+  const importTendiesFile = async (file: File): Promise<string> => {
       const { unpackTendies } = await import('@/lib/ca/ca-file');
       const tendies = await unpackTendies(file);
       
@@ -1489,6 +1123,12 @@ function ProjectsContent() {
       const width = Math.round(tendies.project.width);
       const height = Math.round(tendies.project.height);
       await createProject({ id, name, createdAt: new Date().toISOString(), width, height, gyroEnabled: !!tendies.wallpaper });
+      if (tendies.source) {
+        try {
+          const { saveTendiesSource } = await import('@/lib/ca/tendies-source');
+          await saveTendiesSource(id, file, tendies.source.caDirs, tendies.source.caml);
+        } catch (err) { console.warn('Could not keep original tendies shell', err); }
+      }
       const folder = `${name}.ca`;
       const indexXml = `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n  <key>rootDocument</key>\n  <string>main.caml</string>\n</dict>\n</plist>`;
       const assetManifest = `<?xml version="1.0" encoding="UTF-8"?>\n\n<caml xmlns="http://www.apple.com/CoreAnimation/1.0">\n  <MicaAssetManifest>\n    <modules type="NSArray"/>\n  </MicaAssetManifest>\n</caml>`;
@@ -1504,7 +1144,8 @@ function ProjectsContent() {
           type: 'basic',
           position: { x: Math.round(width/2), y: Math.round(height/2) },
           size: { w: width, h: height },
-          backgroundColor: root?.backgroundColor ?? '#e5e7eb',
+          // keep the original root colour; an invented default would paint Floating/Foreground opaque
+          backgroundColor: root?.backgroundColor,
           geometryFlipped: tendies.project.geometryFlipped,
           children: layers,
         } as any;
@@ -1572,88 +1213,224 @@ function ProjectsContent() {
           await putTextFile(id, `${folder}/Background.ca/index.xml`, indexXml);
           await putTextFile(id, `${folder}/Background.ca/assetManifest.caml`, assetManifest);
         }
+        // Foreground.ca (layered wallpapers): only loaded into the editor when it has layers; an empty one
+        // stays as it is in the original package and is exported unchanged.
+        const fgRoot = tendies.foreground?.root as any;
+        if (tendies.foreground && Array.isArray(fgRoot?.children) && fgRoot.children.length > 0) {
+          const camlForeground = await mkCaml(tendies.foreground, 'Foreground');
+          await putTextFile(id, `${folder}/Foreground.ca/main.caml`, camlForeground);
+          await putTextFile(id, `${folder}/Foreground.ca/index.xml`, indexXml);
+          await putTextFile(id, `${folder}/Foreground.ca/assetManifest.caml`, assetManifest);
+          const fgAssets = (tendies.foreground.assets || {}) as Record<string, CAAsset>;
+          for (const [filename, asset] of Object.entries(fgAssets)) {
+            try {
+              const data = asset.data instanceof Blob ? asset.data : new Blob([asset.data as ArrayBuffer]);
+              await putBlobFile(id, `${folder}/Foreground.ca/assets/${filename}`, data);
+            } catch {}
+          }
+        }
       }
       
       const idbList = await listProjects();
       setProjects(idbList.map(p => ({ id: p.id, name: p.name, createdAt: p.createdAt, width: p.width, height: p.height })));
       recordProjectCreated();
       
-      router.push(`/editor/${id}`);
-    } catch (err) {
-      console.error('Tendies import failed', err);
-      const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-      
-      if (errorMessage.includes('MERCURY_POSTER_NOT_SUPPORTED')) {
-        setMessageDialogTitle('Mercury Poster Not Supported'); // mercury wallpapers are stored in system files, so they can't be imported into CAP
-        setMessageDialogContent('Mercury Poster wallpapers cannot be imported into CAPlayground. These wallpapers store their assets in system files that cannot be modified or extracted.');
-      } else {
-        setMessageDialogTitle('Import Error');
-        setMessageDialogContent(`Failed to import tendies file: ${errorMessage}`);
+      return id;
+  };
+
+  const tendiesErrorText = (err: unknown): string => {
+    const msg = err instanceof Error ? err.message : 'Unknown error';
+    if (msg.includes('MERCURY_POSTER_NOT_SUPPORTED')) return 'Mercury Poster wallpapers cannot be imported (assets live in system files).';
+    return msg;
+  };
+
+  // Sequential mass import of .tendies files (paste, drop, multi-select or library folder).
+  // Items are fetched one at a time so a large library is never held in memory all at once.
+  type BatchItem = { name: string; get: () => Promise<File>; onImported?: (projectId: string) => void | Promise<void> };
+  const runTendiesBatch = async (items: BatchItem[], skipped: { name: string; error: string }[] = []) => {
+    if (batch?.running) return;
+    const failures: { name: string; error: string }[] = [...skipped];
+    let ok = 0;
+    setBatch({ running: true, total: items.length, done: 0, current: '', ok: 0, failures });
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      setBatch((b) => b && { ...b, current: it.name, done: i });
+      try {
+        const id = await importTendiesFile(await it.get());
+        await it.onImported?.(id);
+        ok++;
+      } catch (err) {
+        console.error('Tendies import failed', it.name, err);
+        failures.push({ name: it.name, error: tendiesErrorText(err) });
       }
-      setMessageDialogOpen(true);
+      setBatch((b) => b && { ...b, done: i + 1, ok, failures: [...failures] });
+    }
+    setBatch((b) => b && { ...b, running: false, current: '' });
+  };
+
+  const importTendiesBatch = async (files: File[]) => {
+    if (batch?.running) return;
+    const tendies = files.filter((f) => /\.tendies$/i.test(f.name));
+    const skipped = files.filter((f) => !/\.tendies$/i.test(f.name)).map((f) => ({ name: f.name, error: 'Not a .tendies file (import .ca files one at a time with Import).' }));
+    if (tendies.length === 1 && skipped.length === 0) {
+      try {
+        const id = await importTendiesFile(tendies[0]);
+        router.push(`/editor/${id}`);
+      } catch (err) {
+        console.error('Tendies import failed', err);
+        setMessageDialogTitle('Import Error');
+        setMessageDialogContent(`Failed to import ${tendies[0].name}: ${tendiesErrorText(err)}`);
+        setMessageDialogOpen(true);
+      }
+      return;
+    }
+    await runTendiesBatch(tendies.map((f) => ({ name: f.name, get: async () => f })), skipped);
+  };
+
+  // ---- Library folder (TENDIES_DIR on the server, set in library.txt next to CAPlayground.bat) ----
+  type LibraryFile = { path: string; size: number; mtimeMs: number };
+  const LIB_KEY = 'caplayground-library-imported';
+  const [libOpen, setLibOpen] = useState(false);
+  const [libLoading, setLibLoading] = useState(false);
+  const [libInfo, setLibInfo] = useState<{ configured: boolean; root?: string; exists?: boolean; truncated?: boolean; error?: string } | null>(null);
+  const [libFiles, setLibFiles] = useState<LibraryFile[]>([]);
+  const [libSelected, setLibSelected] = useState<string[]>([]);
+  const [libImported, setLibImported] = useState<Record<string, { size: number; mtimeMs: number; projectId: string }>>({});
+
+  const readLibImported = (): Record<string, { size: number; mtimeMs: number; projectId: string }> => {
+    try { return JSON.parse(localStorage.getItem(LIB_KEY) || '{}') || {}; } catch { return {}; }
+  };
+  const isLibImported = (f: LibraryFile, rec = libImported) => {
+    const r = rec[f.path];
+    return !!r && r.size === f.size && projectsArray.some((p) => p.id === r.projectId);
+  };
+
+  const openLibrary = async () => {
+    setIsImportDialogOpen(false);
+    setLibOpen(true);
+    setLibLoading(true);
+    try {
+      const res = await fetch('/api/library', { cache: 'no-store' });
+      const data = await res.json();
+      // The project itself records which library file it came from (__source__/library.json), so the
+      // "Imported" marks survive a refresh even if localStorage was cleared; localStorage is only a cache.
+      const rec = readLibImported();
+      const { listProjects: lp, getFile: gf } = await import('@/lib/storage');
+      for (const p of await lp()) {
+        try {
+          const f = await gf(p.id, '__source__/library.json');
+          if (f && f.type === 'text') {
+            const m = JSON.parse(String(f.data));
+            if (m?.path) rec[m.path] = { size: Number(m.size), mtimeMs: Number(m.mtimeMs), projectId: p.id };
+          }
+        } catch {}
+      }
+      try { localStorage.setItem(LIB_KEY, JSON.stringify(rec)); } catch {}
+      setLibImported(rec);
+      setLibInfo({ configured: !!data.configured, root: data.root, exists: data.exists, truncated: data.truncated });
+      const files: LibraryFile[] = Array.isArray(data.files) ? data.files : [];
+      setLibFiles(files);
+      const ids = new Set((await lp()).map((p) => p.id));
+      setLibSelected(files.filter((f) => { const r = rec[f.path]; return !(r && r.size === f.size && ids.has(r.projectId)); }).map((f) => f.path));
+    } catch (e: any) {
+      setLibInfo({ configured: false, error: e?.message || 'Could not reach the server' });
+      setLibFiles([]);
+      setLibSelected([]);
     } finally {
-      if (importTendiesInputRef.current) importTendiesInputRef.current.value = '';
+      setLibLoading(false);
     }
   };
 
+  const importFromLibrary = async () => {
+    const chosen = libFiles.filter((f) => libSelected.includes(f.path));
+    if (!chosen.length) return;
+    setLibOpen(false);
+    await runTendiesBatch(chosen.map((f) => ({
+      name: f.path,
+      get: async () => {
+        const res = await fetch(`/api/library/file?path=${encodeURIComponent(f.path)}`, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`Server returned ${res.status} for ${f.path}`);
+        const blob = await res.blob();
+        return new File([blob], f.path.split('/').pop() || 'wallpaper.tendies', { type: 'application/octet-stream' });
+      },
+      onImported: async (projectId) => {
+        try { await putTextFile(projectId, '__source__/library.json', JSON.stringify({ path: f.path, size: f.size, mtimeMs: f.mtimeMs })); } catch {}
+        const rec = readLibImported();
+        rec[f.path] = { size: f.size, mtimeMs: f.mtimeMs, projectId };
+        try { localStorage.setItem(LIB_KEY, JSON.stringify(rec)); } catch {}
+        setLibImported(rec);
+      },
+    })));
+  };
+
+  const handleImportTendiesChange: React.ChangeEventHandler<HTMLInputElement> = async (e) => {
+    const files = Array.from(e.target.files || []);
+    if (importTendiesInputRef.current) importTendiesInputRef.current.value = '';
+    if (files.length) await importTendiesBatch(files);
+  };
+
+
   const openBulkDelete = () => {
-    setDeleteFromDevice(true);
-    setDeleteFromCloud(false);
     setIsBulkDeleteOpen(true);
   };
-  
+
   const performBulkDelete = async () => {
     if (selectedIds.length === 0) return;
-    if (!deleteFromDevice && !deleteFromCloud) return;
-    
     try {
-      const selectedProjects = mergedProjects.filter(p => selectedIds.includes(p.id));
-      
-      for (const project of selectedProjects) {
-        if (deleteFromDevice) {
-          await deleteProject(project.id);
-        }
-        
-        if (deleteFromCloud && project.driveFileId) {
-          const { getSupabaseBrowserClient } = await import("@/lib/supabase");
-          const supabase = getSupabaseBrowserClient();
-          const { data: { session } } = await supabase.auth.getSession();
-          if (!session) continue;
-          
-          try {
-            const response = await fetch('/api/drive/delete', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${session.access_token}`
-              },
-              body: JSON.stringify({ fileId: project.driveFileId })
-            });
-            
-            if (response.ok) {
-              const syncData = JSON.parse(localStorage.getItem('caplayground-sync') || '{}');
-              delete syncData[project.id];
-              localStorage.setItem('caplayground-sync', JSON.stringify(syncData));
-            }
-          } catch (err) {
-            console.error(`Failed to delete ${project.name} from cloud:`, err);
-          }
-        }
+      for (const id of selectedIds) {
+        await deleteProject(id);
       }
-      
-      if (deleteFromDevice) {
-        const idbList = await listProjects();
-        setProjects(idbList.map(p => ({ id: p.id, name: p.name, createdAt: p.createdAt, width: p.width, height: p.height })));
-      }
-      
-      if (deleteFromCloud) {
-        await fetchCloudProjects();
-      }
+      const idbList = await listProjects();
+      setProjects(idbList.map(p => ({ id: p.id, name: p.name, createdAt: p.createdAt, width: p.width, height: p.height })));
     } finally {
       setSelectedIds([]);
       setIsSelectMode(false);
       setIsBulkDeleteOpen(false);
     }
+  };
+
+  // Ctrl+V anywhere on the page (outside text fields): pasted files are mass-imported,
+  // a pasted .tendies link opens the Import from link dialog.
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      const dt = e.clipboardData;
+      if (!dt) return;
+      const files = Array.from(dt.files || []);
+      if (files.length) {
+        e.preventDefault();
+        void importTendiesBatch(files);
+        return;
+      }
+      const text = (dt.getData('text') || '').trim();
+      if (/^https?:\/\/\S+$/i.test(text)) {
+        e.preventDefault();
+        setImportLinkUrl(text);
+        setImportLinkName('');
+        setImportLinkCreator('');
+        setIsImportLinkDialogOpen(true);
+      }
+    };
+    document.addEventListener('paste', onPaste);
+    return () => document.removeEventListener('paste', onPaste);
+  });
+
+  const onPageDragOver = (e: React.DragEvent) => {
+    if (!Array.from(e.dataTransfer.types || []).includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    if (!isDragOver) setIsDragOver(true);
+  };
+  const onPageDragLeave = (e: React.DragEvent) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    setIsDragOver(false);
+  };
+  const onPageDrop = (e: React.DragEvent) => {
+    if (!e.dataTransfer.files?.length) return;
+    e.preventDefault();
+    setIsDragOver(false);
+    void importTendiesBatch(Array.from(e.dataTransfer.files));
   };
 
   const handleKeyPress = (e: React.KeyboardEvent) => {
@@ -1672,7 +1449,12 @@ function ProjectsContent() {
   };
 
   return (
-    <div className="container mx-auto px-2 sm:px-4 py-8">
+    <div
+      className={`container mx-auto px-2 sm:px-4 py-8 min-h-screen ${isDragOver ? 'outline-dashed outline-2 outline-accent -outline-offset-8 rounded-xl' : ''}`}
+      onDragOver={onPageDragOver}
+      onDragLeave={onPageDragLeave}
+      onDrop={onPageDrop}
+    >
       <div className="max-w-7xl mx-auto">
         <div className="mb-8 flex flex-col gap-4 md:flex-row md:items-end md:justify-between pt-6">
           <div className="flex-1">
@@ -1685,19 +1467,37 @@ function ProjectsContent() {
             </div>
             <div className="flex items-center gap-2">
               <h1 className="font-sfpro text-3xl md:text-4xl font-bold">Your Projects</h1>
-              {loadingCloud && (
-                <span className="text-xs px-2 py-1 rounded bg-blue-100 text-blue-800 border border-blue-200 flex items-center gap-1">
-                  <span className="inline-block h-3 w-3 border-2 border-t-transparent border-blue-800 rounded-full animate-spin" />
-                  Loading cloud...
+              {storageInfo?.backend === 'disk' ? (
+                <span title={storageInfo.disk.root} className="text-[10px] md:text-xs px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
+                  Storage: PC folder
                 </span>
-              )}
-              {storageFallback && (
+              ) : storageFallback && (
                 <span className="text-[10px] md:text-xs px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
-                  Storage: IndexedDB fallback
+                  {storageInsecure ? 'Storage: IndexedDB (HTTP network address)' : 'Storage: IndexedDB fallback'}
                 </span>
               )}
             </div>
-            <p className="text-muted-foreground">Create and manage your CoreAnimation projects stored locally on your device.</p>
+            <p className="text-muted-foreground">
+              {storageInfo?.backend === 'disk'
+                ? <>Projects are saved on the PC in <span className="font-mono text-xs break-all">{storageInfo.disk.root}</span>, shared by every device that opens this address.</>
+                : 'Create and manage your CoreAnimation projects stored locally on your device.'}
+            </p>
+            {storageInfo && storageInfo.backend !== 'disk' && storageInfo.disk.error && (
+              <p className="mt-1 text-xs text-destructive">
+                PC projects folder unavailable ({storageInfo.disk.root}): {storageInfo.disk.error}. Saving in this browser instead; fix projects.txt and restart CAPlayground.
+              </p>
+            )}
+            {storageInfo?.backend === 'disk' && browserOnly.length > 0 && (
+              <div className="mt-2 flex flex-wrap items-center gap-2 rounded border border-amber-200 bg-amber-50 dark:bg-amber-950/30 px-3 py-2 text-xs">
+                <span>
+                  {browserOnly.length} project{browserOnly.length === 1 ? ' is' : 's are'} still only in this browser's storage and not listed here.
+                </span>
+                <Button size="sm" variant="outline" className="h-7" disabled={!!copyState} onClick={copyBrowserProjects}>
+                  {copyState ? `Copying ${copyState.done}/${copyState.total}...` : 'Copy to PC folder'}
+                </Button>
+              </div>
+            )}
+            {copyResult && <p className="mt-1 text-xs text-muted-foreground">{copyResult}</p>}
             {/* Search & filters */}
             <div className="mt-4 flex gap-2 items-center">
               <Input
@@ -1767,40 +1567,6 @@ function ProjectsContent() {
                     This year
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
-                  <DropdownMenuLabel>Storage Location</DropdownMenuLabel>
-                  <DropdownMenuItem
-                    onClick={() => setLocationFilter("all")}
-                    className={locationFilter === "all" ? "bg-accent" : ""}
-                  >
-                    {locationFilter === "all" && <Check className="h-4 w-4 mr-2" />}
-                    {locationFilter !== "all" && <span className="w-4 mr-2" />}
-                    All locations
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => setLocationFilter("device")}
-                    className={locationFilter === "device" ? "bg-accent" : ""}
-                  >
-                    {locationFilter === "device" && <Check className="h-4 w-4 mr-2" />}
-                    {locationFilter !== "device" && <span className="w-4 mr-2" />}
-                    Device only
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => setLocationFilter("cloud")}
-                    className={locationFilter === "cloud" ? "bg-accent" : ""}
-                  >
-                    {locationFilter === "cloud" && <Check className="h-4 w-4 mr-2" />}
-                    {locationFilter !== "cloud" && <span className="w-4 mr-2" />}
-                    Cloud only
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => setLocationFilter("both")}
-                    className={locationFilter === "both" ? "bg-accent" : ""}
-                  >
-                    {locationFilter === "both" && <Check className="h-4 w-4 mr-2" />}
-                    {locationFilter !== "both" && <span className="w-4 mr-2" />}
-                    Device and Cloud
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
                   <DropdownMenuLabel>Sort By</DropdownMenuLabel>
                   <DropdownMenuItem
                     onClick={() => setSortBy("recent")}
@@ -1853,6 +1619,7 @@ function ProjectsContent() {
               ref={importTendiesInputRef}
               type="file"
               accept=".tendies"
+              multiple
               onChange={handleImportTendiesChange}
               className="hidden"
             />
@@ -1874,13 +1641,6 @@ function ProjectsContent() {
                   disabled={selectedIds.length === 0}
                 >
                   <Trash2 className="h-4 w-4 mr-2" /> Delete ({selectedIds.length})
-                </Button>
-                <Button
-                  onClick={handleUploadToDrive}
-                  disabled={selectedIds.length === 0}
-                  variant="outline"
-                >
-                  <Cloud className="h-4 w-4 mr-2" /> Sync to Cloud ({selectedIds.length})
                 </Button>
               </>
             )}
@@ -2077,27 +1837,8 @@ function ProjectsContent() {
                             Created: {new Date(project.createdAt).toLocaleDateString()}
                           </p>
                           <div className="flex items-center gap-1 mt-1">
-                            {project.storageLocation === 'Device and Cloud' ? (
-                              <>
-                                <div className="flex items-center gap-0.5">
-                                  <HardDrive className="h-3 w-3 text-muted-foreground" />
-                                  <Cloud className="h-3 w-3 text-muted-foreground" />
-                                </div>
-                                <span className="text-xs text-muted-foreground">
-                                  {project.needsSync ? 'Out of sync' : 'Saved to Device and Cloud'}
-                                </span>
-                              </>
-                            ) : project.storageLocation === 'Cloud' ? (
-                              <>
-                                <Cloud className="h-3 w-3 text-muted-foreground" />
-                                <span className="text-xs text-muted-foreground">Saved to Cloud</span>
-                              </>
-                            ) : (
-                              <>
-                                <HardDrive className="h-3 w-3 text-muted-foreground" />
-                                <span className="text-xs text-muted-foreground">Saved to Device</span>
-                              </>
-                            )}
+                            <HardDrive className="h-3 w-3 text-muted-foreground" />
+<span className="text-xs text-muted-foreground">Saved to Device</span>
                           </div>
                         </div>
                         {/* actions menu */}
@@ -2119,15 +1860,6 @@ function ProjectsContent() {
                                 <Edit3 className="h-4 w-4 mr-2" />
                                 Rename
                               </DropdownMenuItem>
-                              {project.storageLocation !== 'Cloud' && (
-                                <DropdownMenuItem onClick={async (e) => {
-                                  e.stopPropagation();
-                                  await syncSingleProject(project.id);
-                                }}>
-                                  <Cloud className="h-4 w-4 mr-2" />
-                                  Sync to Cloud
-                                </DropdownMenuItem>
-                              )}
                               <DropdownMenuItem 
                                 className="text-destructive focus:text-destructive"
                                 onClick={(e) => { e.stopPropagation(); confirmDelete(project); }}
@@ -2205,27 +1937,8 @@ function ProjectsContent() {
                               Created: {new Date(project.createdAt).toLocaleDateString()}
                             </p>
                             <div className="flex items-center gap-1 mt-1">
-                              {project.storageLocation === 'Device and Cloud' ? (
-                                <>
-                                  <div className="flex items-center gap-0.5">
-                                    <HardDrive className="h-3 w-3 text-muted-foreground" />
-                                    <Cloud className="h-3 w-3 text-muted-foreground" />
-                                  </div>
-                                  <span className="text-xs text-muted-foreground">
-                                    {project.needsSync ? 'Out of sync' : 'Saved to Device and Cloud'}
-                                  </span>
-                                </>
-                              ) : project.storageLocation === 'Cloud' ? (
-                                <>
-                                  <Cloud className="h-3 w-3 text-muted-foreground" />
-                                  <span className="text-xs text-muted-foreground">Saved to Cloud</span>
-                                </>
-                              ) : (
-                                <>
-                                  <HardDrive className="h-3 w-3 text-muted-foreground" />
-                                  <span className="text-xs text-muted-foreground">Saved to Device</span>
-                                </>
-                              )}
+                              <HardDrive className="h-3 w-3 text-muted-foreground" />
+<span className="text-xs text-muted-foreground">Saved to Device</span>
                             </div>
                           </div>
                           <div className="flex-shrink-0">
@@ -2246,15 +1959,6 @@ function ProjectsContent() {
                                   <Edit3 className="h-4 w-4 mr-2" />
                                   Rename
                                 </DropdownMenuItem>
-                                {project.storageLocation !== 'Cloud' && (
-                                  <DropdownMenuItem onClick={async (e) => {
-                                    e.stopPropagation();
-                                    await syncSingleProject(project.id);
-                                  }}>
-                                    <Cloud className="h-4 w-4 mr-2" />
-                                    Sync to Cloud
-                                  </DropdownMenuItem>
-                                )}
                                 <DropdownMenuItem 
                                   className="text-destructive focus:text-destructive"
                                   onClick={(e) => { e.stopPropagation(); confirmDelete(project); }}
@@ -2323,7 +2027,7 @@ function ProjectsContent() {
             </DialogHeader>
             <div className="space-y-3">
               <p className="text-sm text-muted-foreground">
-                Choose the type of file you want to import:
+                Choose the type of file you want to import. To import many .tendies at once, copy them in Explorer and press Ctrl+V on this page, or drag them onto it.
               </p>
               <div className="grid gap-3">
                 <Button
@@ -2347,6 +2051,18 @@ function ProjectsContent() {
                     <span className="font-medium">Import .tendies file</span>
                     <span className="text-xs text-muted-foreground">
                       Import a tendies wallpaper file
+                    </span>
+                  </div>
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={openLibrary}
+                  className="w-full justify-start text-left py-8"
+                >
+                  <div className="flex flex-col items-start gap-1">
+                    <span className="font-medium">Import from library folder</span>
+                    <span className="text-xs text-muted-foreground">
+                      Pick wallpapers from the .tendies folder set in library.txt
                     </span>
                   </div>
                 </Button>
@@ -2481,44 +2197,14 @@ function ProjectsContent() {
             </DialogHeader>
             <div className="space-y-4">
               <p className="text-sm text-muted-foreground">
-                Choose where to delete the selected projects from:
+                This permanently deletes the selected projects from this device. This cannot be undone.
               </p>
-              <div className="space-y-3">
-                <div className="flex items-center space-x-2">
-                  <Checkbox 
-                    id="bulk-delete-device" 
-                    checked={deleteFromDevice}
-                    onCheckedChange={(checked) => setDeleteFromDevice(!!checked)}
-                  />
-                  <Label htmlFor="bulk-delete-device" className="text-sm font-medium cursor-pointer flex items-center gap-2">
-                    <Smartphone className="h-4 w-4" />
-                    Delete from Device
-                  </Label>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <Checkbox 
-                    id="bulk-delete-cloud" 
-                    checked={deleteFromCloud}
-                    onCheckedChange={(checked) => setDeleteFromCloud(!!checked)}
-                  />
-                  <Label htmlFor="bulk-delete-cloud" className="text-sm font-medium cursor-pointer flex items-center gap-2">
-                    <Cloud className="h-4 w-4" />
-                    Delete from Cloud
-                  </Label>
-                </div>
-              </div>
-              {!deleteFromDevice && !deleteFromCloud && (
-                <p className="text-sm text-amber-600">
-                  Please select at least one location to delete from.
-                </p>
-              )}
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setIsBulkDeleteOpen(false)}>Cancel</Button>
               <Button 
                 variant="destructive" 
                 onClick={performBulkDelete}
-                disabled={!deleteFromDevice && !deleteFromCloud}
               >
                 Delete
               </Button>
@@ -2526,113 +2212,102 @@ function ProjectsContent() {
           </DialogContent>
         </Dialog>
 
-        {/* Sync Progress Dialog */}
-        <Dialog open={isSyncing} onOpenChange={() => {}}>
-          <DialogContent className="sm:max-w-md" onPointerDownOutside={(e) => e.preventDefault()}>
+        {/* Library folder */}
+        <Dialog open={libOpen} onOpenChange={setLibOpen}>
+          <DialogContent className="sm:max-w-2xl">
             <DialogHeader>
-              <DialogTitle>Syncing to Cloud</DialogTitle>
+              <DialogTitle>Import from library folder</DialogTitle>
             </DialogHeader>
-            <div className="space-y-4 py-4">
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-muted-foreground">
-                    {syncProgress.current} of {syncProgress.total} projects
-                  </span>
-                  <span className="font-medium">
-                    {Math.round((syncProgress.current / syncProgress.total) * 100)}%
-                  </span>
-                </div>
-                <div className="h-2 bg-secondary rounded-full overflow-hidden">
-                  <div 
-                    className="h-full bg-primary transition-all duration-300"
-                    style={{ width: `${(syncProgress.current / syncProgress.total) * 100}%` }}
-                  />
-                </div>
+            {libLoading ? (
+              <p className="text-sm text-muted-foreground">Reading folder...</p>
+            ) : !libInfo?.configured ? (
+              <div className="space-y-2 text-sm text-muted-foreground">
+                <p>{libInfo?.error ? `Could not load the library: ${libInfo.error}` : 'No library folder is set.'}</p>
+                <p>Open <code>library.txt</code> next to <code>CAPlayground.bat</code>, put your folder path on its own line (for example <code>D:\TendiesWallpaper</code>), save it and restart CAPlayground.</p>
               </div>
-              {syncProgress.projectName && (
-                <p className="text-sm text-muted-foreground">
-                  {syncProgress.projectName}
-                </p>
-              )}
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <div className="h-4 w-4 border-2 border-t-transparent border-primary rounded-full animate-spin" />
-                <span>Please wait...</span>
-              </div>
-            </div>
-          </DialogContent>
-        </Dialog>
-
-        {/* Delete Options Dialog */}
-        <Dialog open={deleteOptionsOpen} onOpenChange={setDeleteOptionsOpen}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Delete "{projectToDelete?.name}"</DialogTitle>
-            </DialogHeader>
-            <div className="space-y-4 py-4">
-              <p className="text-sm text-muted-foreground">
-                This project is stored on both your device and Google Drive. Choose where to delete it from:
-              </p>
+            ) : !libInfo.exists ? (
+              <p className="text-sm text-muted-foreground">The library folder <code>{libInfo.root}</code> was not found on the PC running CAPlayground. Check the path in <code>library.txt</code> and restart.</p>
+            ) : (
               <div className="space-y-3">
-                <div className="flex items-center space-x-2">
-                  <Checkbox 
-                    id="delete-device" 
-                    checked={deleteFromDevice}
-                    onCheckedChange={(checked) => setDeleteFromDevice(!!checked)}
-                  />
-                  <Label htmlFor="delete-device" className="text-sm font-medium cursor-pointer flex items-center gap-2">
-                    <HardDrive className="h-4 w-4" />
-                    Delete from Device
-                  </Label>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <span className="text-muted-foreground truncate">
+                    {libFiles.length} file{libFiles.length === 1 ? '' : 's'} in <code>{libInfo.root}</code>
+                    {libInfo.truncated ? ' (list cut at 5000)' : ''}
+                  </span>
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="outline" onClick={() => setLibSelected(libFiles.filter((f) => !isLibImported(f)).map((f) => f.path))}>New only</Button>
+                    <Button size="sm" variant="outline" onClick={() => setLibSelected(libFiles.map((f) => f.path))}>All</Button>
+                    <Button size="sm" variant="outline" onClick={() => setLibSelected([])}>None</Button>
+                  </div>
                 </div>
-                <div className="flex items-center space-x-2">
-                  <Checkbox 
-                    id="delete-cloud" 
-                    checked={deleteFromCloud}
-                    onCheckedChange={(checked) => setDeleteFromCloud(!!checked)}
-                  />
-                  <Label htmlFor="delete-cloud" className="text-sm font-medium cursor-pointer flex items-center gap-2">
-                    <Cloud className="h-4 w-4" />
-                    Delete from Google Drive
-                  </Label>
+                <div className="max-h-[50vh] overflow-auto rounded border border-border divide-y divide-border">
+                  {libFiles.length === 0 && <p className="p-3 text-sm text-muted-foreground">No .tendies files found.</p>}
+                  {libFiles.map((f) => {
+                    const done = isLibImported(f);
+                    const checked = libSelected.includes(f.path);
+                    return (
+                      <label key={f.path} className="flex items-center gap-3 px-3 py-2 text-sm cursor-pointer hover:bg-muted/50">
+                        <Checkbox
+                          checked={checked}
+                          onCheckedChange={(v) => setLibSelected((prev) => (v ? [...prev, f.path] : prev.filter((x) => x !== f.path)))}
+                        />
+                        <span className="flex-1 truncate">{f.path}</span>
+                        <span className="text-xs text-muted-foreground whitespace-nowrap">{(f.size / 1048576).toFixed(1)} MB</span>
+                        {done && <span className="text-xs px-1.5 py-0.5 rounded bg-secondary text-secondary-foreground">Imported</span>}
+                      </label>
+                    );
+                  })}
                 </div>
               </div>
-              {!deleteFromDevice && !deleteFromCloud && (
-                <p className="text-sm text-amber-600">
-                  Please select at least one location to delete from.
-                </p>
-              )}
-            </div>
+            )}
             <DialogFooter>
-              <Button variant="outline" onClick={() => setDeleteOptionsOpen(false)}>
-                Cancel
-              </Button>
-              <Button 
-                variant="destructive" 
-                onClick={performDeleteWithOptions}
-                disabled={!deleteFromDevice && !deleteFromCloud}
-              >
-                Delete
-              </Button>
+              <Button variant="outline" onClick={() => setLibOpen(false)}>Cancel</Button>
+              {libInfo?.configured && libInfo.exists && (
+                <Button onClick={importFromLibrary} disabled={libSelected.length === 0 || !!batch?.running}>
+                  Import {libSelected.length}
+                </Button>
+              )}
             </DialogFooter>
           </DialogContent>
         </Dialog>
 
-        {/* Sync Result Dialog */}
-        <AlertDialog open={syncResultOpen} onOpenChange={setSyncResultOpen}>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Sync Complete</AlertDialogTitle>
-              <AlertDialogDescription>
-                {syncResultMessage}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogAction onClick={() => setSyncResultOpen(false)}>
-                OK
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        {/* Mass import progress / result */}
+        <Dialog open={!!batch} onOpenChange={(o) => { if (!o && batch && !batch.running) setBatch(null); }}>
+          <DialogContent className="sm:max-w-lg" onPointerDownOutside={(e) => { if (batch?.running) e.preventDefault(); }}>
+            <DialogHeader>
+              <DialogTitle>{batch?.running ? 'Importing wallpapers' : 'Import finished'}</DialogTitle>
+            </DialogHeader>
+            {batch && (
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-muted-foreground">{batch.done} of {batch.total} files</span>
+                    <span className="font-medium">{batch.total ? Math.round((batch.done / batch.total) * 100) : 100}%</span>
+                  </div>
+                  <div className="h-2 bg-secondary rounded-full overflow-hidden">
+                    <div className="h-full bg-primary transition-all duration-300" style={{ width: `${batch.total ? (batch.done / batch.total) * 100 : 100}%` }} />
+                  </div>
+                  {batch.running && batch.current && <p className="text-sm text-muted-foreground truncate">{batch.current}</p>}
+                </div>
+                {!batch.running && (
+                  <p className="text-sm">Imported {batch.ok}, failed or skipped {batch.failures.length}.</p>
+                )}
+                {batch.failures.length > 0 && (
+                  <div className="max-h-60 overflow-auto rounded border border-border p-2 space-y-1">
+                    {batch.failures.map((f, i) => (
+                      <p key={i} className="text-xs"><span className="font-medium">{f.name}</span>: <span className="text-muted-foreground">{f.error}</span></p>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {batch && !batch.running && (
+              <DialogFooter>
+                <Button onClick={() => setBatch(null)}>OK</Button>
+              </DialogFooter>
+            )}
+          </DialogContent>
+        </Dialog>
 
         {/* accept tos or go away when signed out */}
         <AlertDialog open={isTosOpen && !isSignedIn}>

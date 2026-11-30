@@ -258,11 +258,11 @@ export function MenuBar({ projectId, showLeft = true, showRight = true, toggleLe
                   <Button
                     variant="ghost"
                     className="h-8 px-2 gap-2"
-                    aria-label={`Active CA: ${activeCA === 'floating' ? 'Floating' : 'Background'}`}
+                    aria-label={`Active CA: ${activeCA === 'floating' ? 'Floating' : activeCA === 'foreground' ? 'Foreground' : 'Background'}`}
                     aria-expanded={false}
                     role="button"
                   >
-                    <span className="text-sm">{activeCA === 'floating' ? 'Floating' : 'Background'}</span>
+                    <span className="text-sm">{activeCA === 'floating' ? 'Floating' : activeCA === 'foreground' ? 'Foreground' : 'Background'}</span>
                     <ArrowUpDown className="h-4 w-4 opacity-70" />
                   </Button>
                 </DropdownMenuTrigger>
@@ -271,7 +271,7 @@ export function MenuBar({ projectId, showLeft = true, showRight = true, toggleLe
                     <div className="text-sm font-medium">Choose Active CA</div>
                   </DropdownMenuLabel>
                   <DropdownMenuSeparator />
-                  {activeCA === 'floating' && (
+                  {(activeCA === 'floating' || activeCA === 'foreground') && (
                     <>
                       <div className="px-2 py-2">
                         <div className="flex items-center justify-between gap-3">
@@ -315,6 +315,24 @@ export function MenuBar({ projectId, showLeft = true, showRight = true, toggleLe
                         {activeCA === 'floating' && <Check className="h-4 w-4" />}
                       </div>
                     </Button>
+                    {doc?.docs?.foreground && (
+                    <Button
+                      variant="outline"
+                      onClick={() => { setActiveCA('foreground'); }}
+                      className={`w-full justify-start text-left py-6 ${activeCA === 'foreground' ? 'border-primary/50' : ''}`}
+                      role="menuitemradio"
+                      aria-checked={activeCA === 'foreground'}
+                    >
+                      <div className="flex items-center gap-3">
+                        <LayersIcon className="h-4 w-4" />
+                        <div className="flex-1 text-left">
+                          <div>Foreground</div>
+                          <div className="text-xs text-muted-foreground">Appears over everything, including Floating.</div>
+                        </div>
+                        {activeCA === 'foreground' && <Check className="h-4 w-4" />}
+                      </div>
+                    </Button>
+                    )}
                   </div>
                 </DropdownMenuContent>
               </DropdownMenu>

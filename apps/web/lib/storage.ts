@@ -1,6 +1,8 @@
-import { isOPFSSupported, ensureDir, writeText, writeBlob, readText, readFile, listDir, remove, exists } from './fs';
+import { getOPFSStatus, type OPFSStatus, ensureDir, writeText, writeBlob, readText, readFile, listDir, remove, exists } from './fs';
 import type { IDBProject, IDBFileRecord } from './idb';
 import * as idb from './idb';
+import * as disk from './disk-store';
+import type { DiskStatus } from './disk-store';
 
 const ROOT_DIR = 'caplayground';
 const PROJECTS_DIR = `${ROOT_DIR}/projects`;
@@ -9,18 +11,44 @@ const MIGRATION_FLAG = 'caplay_opfs_migrated_v1';
 export type StorageProject = IDBProject;
 export type StorageFileRecord = IDBFileRecord;
 
-let usingOPFS: boolean | null = null;
+// Backend is chosen once per page load. Promises (not results) are cached so concurrent first calls
+// share one probe; separate probes racing could disagree and switch the backend mid-session.
+//   disk - the server has a projects folder (projects.txt): every address and device shares it
+//   opfs - browser storage on secure origins (https, localhost)
+//   idb  - browser storage elsewhere (plain-HTTP LAN address)
+export type StorageBackend = 'disk' | 'opfs' | 'idb';
+export type StorageInfo = { backend: StorageBackend; opfs: OPFSStatus; disk: DiskStatus };
+
+let statusPromise: Promise<OPFSStatus> | null = null;
+export function getStorageStatus(): Promise<OPFSStatus> {
+  if (!statusPromise) statusPromise = getOPFSStatus().catch(() => 'probe-failed' as OPFSStatus);
+  return statusPromise;
+}
+
+let infoPromise: Promise<StorageInfo> | null = null;
+export function getStorageInfo(): Promise<StorageInfo> {
+  if (!infoPromise) {
+    infoPromise = (async () => {
+      const [d, o] = await Promise.all([disk.probeDiskStore().catch(() => ({ enabled: false } as DiskStatus)), getStorageStatus()]);
+      return { backend: d.enabled ? 'disk' : o === 'available' ? 'opfs' : 'idb', opfs: o, disk: d } as StorageInfo;
+    })();
+  }
+  return infoPromise;
+}
+
+async function backend(): Promise<StorageBackend> {
+  return (await getStorageInfo()).backend;
+}
+
+// True only when browser OPFS is the active store (not when projects are in the PC folder).
 export async function isUsingOPFS(): Promise<boolean> {
-  if (usingOPFS !== null) return usingOPFS;
-  usingOPFS = await isOPFSSupported();
-  return usingOPFS;
+  return (await backend()) === 'opfs';
 }
 
 // Background migratio
 async function migrateToOPFSIfNeeded() {
   try {
-    const supported = await isUsingOPFS();
-    if (!supported) return;
+    if ((await getStorageStatus()) !== 'available') return;
     if (typeof window !== 'undefined' && localStorage.getItem(MIGRATION_FLAG) === 'true') return;
 
     await ensureDir(PROJECTS_DIR);
@@ -182,8 +210,9 @@ async function opfs_deleteFile(projectId: string, path: string): Promise<void> {
 }
 
 export async function listProjects(): Promise<StorageProject[]> {
-  const supported = await isUsingOPFS();
-  if (supported) {
+  const b = await backend();
+  if (b === 'disk') return disk.listProjects();
+  if (b === 'opfs') {
     await migrateToOPFSIfNeeded();
     return opfs_listProjects();
   }
@@ -191,63 +220,101 @@ export async function listProjects(): Promise<StorageProject[]> {
 }
 
 export async function getProject(id: string): Promise<StorageProject | undefined> {
-  const supported = await isUsingOPFS();
-  if (supported) return opfs_getProject(id);
+  const b = await backend();
+  if (b === 'disk') return disk.getProject(id);
+  if (b === 'opfs') return opfs_getProject(id);
   return idb.getProject(id);
 }
 
 export async function createProject(p: StorageProject): Promise<void> {
-  const supported = await isUsingOPFS();
-  if (supported) return opfs_createProject(p);
+  const b = await backend();
+  if (b === 'disk') return disk.putProject(p);
+  if (b === 'opfs') return opfs_createProject(p);
   return idb.createProject(p);
 }
 
 export async function updateProject(p: StorageProject): Promise<void> {
-  const supported = await isUsingOPFS();
-  if (supported) return opfs_updateProject(p);
+  const b = await backend();
+  if (b === 'disk') return disk.putProject(p);
+  if (b === 'opfs') return opfs_updateProject(p);
   return idb.updateProject(p);
 }
 
 export async function deleteProject(id: string): Promise<void> {
-  const supported = await isUsingOPFS();
-  if (supported) return opfs_deleteProject(id);
+  const b = await backend();
+  if (b === 'disk') return disk.deleteProject(id);
+  if (b === 'opfs') return opfs_deleteProject(id);
   return idb.deleteProject(id);
 }
 
 export async function putTextFile(projectId: string, path: string, data: string): Promise<void> {
-  const supported = await isUsingOPFS();
-  if (supported) return opfs_putTextFile(projectId, path, data);
+  const b = await backend();
+  if (b === 'disk') return disk.putFile(projectId, path, data);
+  if (b === 'opfs') return opfs_putTextFile(projectId, path, data);
   return idb.putTextFile(projectId, path, data);
 }
 
 export async function putBlobFile(projectId: string, path: string, data: Blob | ArrayBuffer): Promise<void> {
-  const supported = await isUsingOPFS();
-  if (supported) return opfs_putBlobFile(projectId, path, data);
+  const b = await backend();
+  if (b === 'disk') return disk.putFile(projectId, path, data);
+  if (b === 'opfs') return opfs_putBlobFile(projectId, path, data);
   return idb.putBlobFile(projectId, path, data);
 }
 
 export async function putBlobFilesBatch(projectId: string, files: Array<{ path: string; data: Blob | ArrayBuffer }>): Promise<void> {
-  const supported = await isUsingOPFS();
-  if (supported) return opfs_putBlobFilesBatch(projectId, files);
+  const b = await backend();
+  if (b === 'disk') return disk.putFilesBatch(projectId, files);
+  if (b === 'opfs') return opfs_putBlobFilesBatch(projectId, files);
   return idb.putBlobFilesBatch(projectId, files);
 }
 
 export async function getFile(projectId: string, path: string): Promise<StorageFileRecord | undefined> {
-  const supported = await isUsingOPFS();
-  if (supported) return opfs_getFile(projectId, path);
+  const b = await backend();
+  if (b === 'disk') return disk.getFile(projectId, path);
+  if (b === 'opfs') return opfs_getFile(projectId, path);
   return idb.getFile(projectId, path);
 }
 
 export async function listFiles(projectId: string, prefix?: string): Promise<StorageFileRecord[]> {
-  const supported = await isUsingOPFS();
-  if (supported) return opfs_listFiles(projectId, prefix);
+  const b = await backend();
+  if (b === 'disk') return disk.listFiles(projectId, prefix);
+  if (b === 'opfs') return opfs_listFiles(projectId, prefix);
   return idb.listFiles(projectId, prefix);
 }
 
 export async function deleteFile(projectId: string, path: string): Promise<void> {
-  const supported = await isUsingOPFS();
-  if (supported) return opfs_deleteFile(projectId, path);
+  const b = await backend();
+  if (b === 'disk') return disk.deleteFile(projectId, path);
+  if (b === 'opfs') return opfs_deleteFile(projectId, path);
   return idb.deleteFile(projectId, path);
+}
+
+// Projects that exist only in this browser's own storage (OPFS or IndexedDB) while the PC folder is
+// active. Copying never deletes or changes the browser copy, and skips ids already in the folder.
+export async function listBrowserOnlyProjects(): Promise<StorageProject[]> {
+  if ((await backend()) !== 'disk') return [];
+  const useOpfs = (await getStorageStatus()) === 'available';
+  let browser: StorageProject[] = [];
+  try { browser = useOpfs ? await opfs_listProjects() : await idb.listProjects(); } catch { return []; }
+  const onDisk = new Set((await disk.listProjects()).map((p) => p.id));
+  return browser.filter((p) => !onDisk.has(p.id));
+}
+
+export async function copyBrowserProjectToDisk(p: StorageProject): Promise<void> {
+  if ((await backend()) !== 'disk') throw new Error('The PC projects folder is not active');
+  if (await disk.getProject(p.id)) return;
+  const useOpfs = (await getStorageStatus()) === 'available';
+  const files = useOpfs ? await opfs_listFiles(p.id) : await idb.listFiles(p.id);
+  const metaPath = `${p.name}.ca/meta.json`;
+  // Strip "<name>.ca/" here: the folder has no meta.json yet, so the server cannot know the name.
+  const nameFolder = `${p.name}.ca/`;
+  const payload = files
+    .filter((f) => f.path !== metaPath)
+    .map((f) => ({ path: f.path.startsWith(nameFolder) ? f.path.slice(nameFolder.length) : f.path, data: (f.type === 'text' ? new Blob([String(f.data)]) : (f.data as ArrayBuffer)) as Blob | ArrayBuffer }));
+  // Files first, metadata last: an interrupted copy leaves no project entry behind, so it is retried.
+  await disk.putFilesBatch(p.id, payload);
+  const { id, name, createdAt, width, height, gyroEnabled } = p;
+  await disk.putProject({ id, name, createdAt, width, height, ...(gyroEnabled !== undefined ? { gyroEnabled } : {}) });
 }
 
 export async function ensureUniqueProjectName(base: string): Promise<string> {

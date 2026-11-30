@@ -6,6 +6,8 @@ import { TriangleAlert } from "lucide-react";
 
 function isOfficialHost(hostname: string): boolean {
   if (hostname === "127.0.0.1" || hostname === "[::1]") return true;
+  // This PC on the local network (private IPv4 ranges), e.g. the Windows build opened from a phone.
+  if (/^(10\.\d+|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+$/.test(hostname)) return true;
   const baseDomains = [
     "localhost",
     "caplayground.vercel.app",

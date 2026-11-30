@@ -1,4 +1,5 @@
 import { AnyLayer, CAProject, GyroParallaxDictionary } from "../types";
+import { isWallpaperRootName } from "../wallpaper-names";
 import { serializeLayer } from "./serializeLayer";
 import { hexToForegroundColor } from "@/lib/utils";
 
@@ -40,7 +41,7 @@ export function serializeCAML(
 ): string {
   const doc = document.implementation.createDocument(CAML_NS, 'caml', null);
   const caml = doc.documentElement;
-  const isWallpaperCA = root.children?.some((c) => c.name === 'BACKGROUND' || c.name === 'FLOATING');
+  const isWallpaperCA = root.children?.some((c) => isWallpaperRootName(c.name));
   const capRootLayer: AnyLayer = {
     ...root,
     id: '__capRootLayer__',

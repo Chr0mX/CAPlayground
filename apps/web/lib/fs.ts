@@ -1,4 +1,16 @@
 // OPFS helpers
+
+// Why OPFS is or isn't usable. 'insecure-context' means the page was opened over plain HTTP on a
+// non-localhost address (e.g. a LAN IP): browsers only expose navigator.storage there on HTTPS or
+// localhost, so the browser itself may well support OPFS.
+export type OPFSStatus = 'available' | 'insecure-context' | 'no-api' | 'probe-failed';
+
+export async function getOPFSStatus(): Promise<OPFSStatus> {
+  if (typeof window !== 'undefined' && window.isSecureContext === false) return 'insecure-context';
+  if (!(typeof navigator !== 'undefined' && navigator.storage && (navigator.storage as any).getDirectory)) return 'no-api';
+  return (await isOPFSSupported()) ? 'available' : 'probe-failed';
+}
+
 export async function isOPFSSupported(): Promise<boolean> {
 
   try {

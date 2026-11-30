@@ -1,6 +1,8 @@
 import { CAProjectBundle, AnyLayer } from './types';
+import { randomId } from '@/lib/uuid';
 import { parseCAML, parseStates, parseStateOverrides, parseStateTransitions, parseWallpaperParallaxGroups } from './caml';
 import { serializeCAML } from './serialize/serializeCAML';
+import { parsePlistBytes, resolveRoleDirs, rolesFromWallpaperPlist } from './wallpaper-roles';
 
 const INDEX_XML_BASENAME = 'index.xml';
 const DEFAULT_SCENE = 'main.caml';
@@ -46,6 +48,15 @@ export type TendiesBundle = {
   floating?: Omit<CAProjectBundle, 'project'>;
   background?: Omit<CAProjectBundle, 'project'>;
   wallpaper?: Omit<CAProjectBundle, 'project'>;
+  /** Layered wallpapers only: the CA drawn above Floating. */
+  foreground?: Omit<CAProjectBundle, 'project'>;
+  /** Where each bundle lives in the zip (and the single-CA's original CAML), for shell-preserving export. */
+  source?: {
+    caDirs: Partial<Record<'wallpaper' | 'background' | 'floating' | 'foreground', string>>;
+    caml?: string;
+    /** 'plist' when Wallpaper.plist named the roles, 'names' when they were guessed from folder names. */
+    rolesFrom: 'plist' | 'names';
+  };
 };
 
 // Import a .zip containing both Background.ca and Floating.ca. If both are not present, throw an error.
@@ -220,7 +231,7 @@ async function extractInlineAssetsToFiles(xml: string): Promise<{ xml: string; a
         const meta = src.slice(0, src.indexOf(','));
         const mimeMatch = meta.match(/^data:([^;]+)(;base64)?/i);
         const ext = mimeToExt(mimeMatch ? mimeMatch[1] : undefined);
-        const uid = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+        const uid = randomId();
         const filename = ensureUniqueName(`inline_${uid}.${ext}`);
         el.setAttribute(attrName, `assets/${filename}`);
         outAssets[filename] = { path: `assets/${filename}`, data: blob };
@@ -427,7 +438,7 @@ export async function unpackCA(file: Blob): Promise<CAProjectBundle> {
   } catch { }
 
   const project = {
-    id: crypto.randomUUID(),
+    id: randomId(),
     name: 'Imported Project',
     width: Math.max(0, root.size.w),
     height: Math.max(0, root.size.h),
@@ -454,8 +465,29 @@ export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
   let floatingPath: string | null = null;
   let backgroundPath: string | null = null;
   let wallpaperPath: string | null = null;
+  let foregroundPath: string | null = null;
+  let rolesFrom: 'plist' | 'names' = 'names';
 
+  // Wallpaper.plist (XML or binary) names every bundle's role; trust it over folder names.
   try {
+    const plistPath = paths.find(p => p.toLowerCase().endsWith('wallpaper.plist'));
+    const entry = plistPath ? zip.file(plistPath) : null;
+    if (plistPath && entry) {
+      const names = rolesFromWallpaperPlist(parsePlistBytes(await entry.async('uint8array')));
+      const dirs = resolveRoleDirs(paths, names, plistPath);
+      if (dirs.wallpaper || dirs.background || dirs.floating || dirs.foreground) {
+        wallpaperPath = dirs.wallpaper ?? null;
+        backgroundPath = dirs.background ?? null;
+        floatingPath = dirs.floating ?? null;
+        foregroundPath = dirs.foreground ?? null;
+        rolesFrom = 'plist';
+      }
+    }
+  } catch (e) {
+    try { console.warn('[import] Could not read roles from Wallpaper.plist; falling back to folder names', e); } catch { }
+  }
+
+  if (rolesFrom !== 'plist') try {
     const plistPath = paths.find(p => p.toLowerCase().endsWith('wallpaper.plist'));
     if (plistPath) {
       const plistEntry = zip.file(plistPath);
@@ -527,7 +559,7 @@ export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
   } catch {
   }
 
-  const findCAPath = (pattern: 'floating' | 'background' | 'wallpaper.ca'): string | null => {
+  const findCAPath = (pattern: 'floating' | 'background' | 'foreground' | 'wallpaper.ca'): string | null => {
     if (pattern === 'wallpaper.ca') {
       const candidate = paths.find((p) => {
         const segments = p.toLowerCase().split('/');
@@ -550,9 +582,33 @@ export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
       return parts.slice(0, idx + 1).join('/') + '/';
     }
   };
-  if (!floatingPath) floatingPath = findCAPath('floating');
-  if (!backgroundPath) backgroundPath = findCAPath('background');
-  if (!wallpaperPath) wallpaperPath = findCAPath('wallpaper.ca');
+  if (rolesFrom !== 'plist') {
+    if (!floatingPath) floatingPath = findCAPath('floating');
+    if (!backgroundPath) backgroundPath = findCAPath('background');
+    if (!foregroundPath) foregroundPath = findCAPath('foreground');
+    if (!wallpaperPath && !floatingPath && !backgroundPath) wallpaperPath = findCAPath('wallpaper.ca');
+  }
+
+  // Fallback for bundles with arbitrary names (e.g. iOS 27 "<id>.Clownfish_Gyro.ca")
+  // whose Wallpaper.plist is binary and therefore not parsed above.
+  if (!floatingPath && !backgroundPath && !wallpaperPath) {
+    const caDirs: string[] = [];
+    for (const p of paths) {
+      const parts = p.split('/');
+      const idx = parts.findIndex(seg => seg.toLowerCase().endsWith('.ca'));
+      if (idx < 0) continue;
+      const dir = parts.slice(0, idx + 1).join('/') + '/';
+      const rest = parts.slice(idx + 1);
+      const isScene = rest.length === 1 && /^(index\.xml|.+\.caml)$/i.test(rest[0]) && rest[0].toLowerCase() !== 'assetmanifest.caml';
+      if (isScene && !caDirs.includes(dir)) caDirs.push(dir);
+    }
+    if (caDirs.length === 1) {
+      wallpaperPath = caDirs[0];
+    } else if (caDirs.length >= 2) {
+      backgroundPath = caDirs[0];
+      floatingPath = caDirs[1];
+    }
+  }
 
   if (!floatingPath && !backgroundPath && !wallpaperPath) {
     throw new Error('TENDIES_MISSING_CA_FILES: No floating.ca, background.ca, or wallpaper.ca found');
@@ -618,6 +674,24 @@ export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
   const floating = floatingPath ? await readCADir(floatingPath) : undefined;
   const background = backgroundPath ? await readCADir(backgroundPath) : undefined;
   const wallpaper = wallpaperPath ? await readCADir(wallpaperPath) : undefined;
+  const foreground = foregroundPath ? await readCADir(foregroundPath) : undefined;
+
+  const caDirs: NonNullable<TendiesBundle['source']>['caDirs'] = {};
+  if (wallpaperPath) caDirs.wallpaper = wallpaperPath;
+  if (backgroundPath) caDirs.background = backgroundPath;
+  if (floatingPath) caDirs.floating = floatingPath;
+  if (foregroundPath) caDirs.foreground = foregroundPath;
+  let source: TendiesBundle['source'] = { caDirs, rolesFrom };
+  if (wallpaperPath && !floatingPath && !backgroundPath) {
+    let caml: string | undefined;
+    try {
+      const lower = wallpaperPath.toLowerCase();
+      const hit = paths.find(p => p.toLowerCase() === lower + 'main.caml')
+        || paths.find(p => p.toLowerCase().startsWith(lower) && /\.caml$/i.test(p) && !/assetmanifest\.caml$/i.test(p));
+      if (hit) caml = await zip.file(hit)?.async('string');
+    } catch { }
+    source = { caDirs, rolesFrom, caml };
+  }
 
   const anyRoot = (floating?.root || background?.root || wallpaper?.root) as AnyLayer | undefined;
   const width = Math.max(0, anyRoot?.size?.w || 390);
@@ -629,5 +703,7 @@ export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
     floating,
     background,
     wallpaper,
+    foreground,
+    source,
   };
 }

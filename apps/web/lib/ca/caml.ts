@@ -1,4 +1,5 @@
 import { CAEmitterCell } from '@/components/editor/emitter/emitter';
+import { randomId } from '@/lib/uuid';
 import { AnyLayer, TextLayer, VideoLayer, CAStateOverrides, CAStateTransitions, GyroParallaxDictionary, KeyPath, Animations, EmitterLayer, LayerBase, ReplicatorLayer, LiquidGlassLayer, TimingFunction, CalculationMode, ColorsKeyframeValue } from './types';
 import { blendModes } from '../blending';
 import { Filter, SupportedFilterTypes } from '../filters';
@@ -255,7 +256,7 @@ export function parseStates(xml: string): string[] {
 }
 
 function parseLayerBase(el: Element): LayerBase {
-  const id = attr(el, 'id') || crypto.randomUUID();
+  const id = attr(el, 'id') || randomId();
   const name = attr(el, 'name') || 'Layer';
   const bounds = parseNumberList(attr(el, 'bounds'));
   const position = parseNumberList(attr(el, 'position'));
@@ -600,7 +601,8 @@ function parseCAEmitterLayer(el: Element): AnyLayer {
         }
       }
       const newCell = new CAEmitterCell();
-      newCell.id = String(attr(c, 'id') || crypto.randomUUID());
+      newCell.id = String(attr(c, 'id') || randomId());
+      newCell.name = attr(c, 'name') || undefined;
       newCell.src = imageSrc;
       const defaultCell = new CAEmitterCell();
       const parseNum = (key: keyof CAEmitterCell) => {

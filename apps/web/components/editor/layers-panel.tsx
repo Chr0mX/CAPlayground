@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
+import { isWallpaperRootName } from "@/lib/ca/wallpaper-names";
 import { Card } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Plus, MoreVertical, ChevronRight, ChevronDown, Copy, Trash2, Check, Eye, EyeOff, AlertTriangle } from "lucide-react";
@@ -117,13 +118,13 @@ export function LayersPanel() {
   };
 
   const renderItem = (l: AnyLayer, depth: number) => {
-    const isProtected = l.name === 'FLOATING' || l.name === 'BACKGROUND';
+    const isProtected = isWallpaperRootName(l.name);
     const hasChildren = l.type !== 'video' && (l.children?.length ?? 0) > 0;
     const isCollapsed = collapsed.has(l.id);
     const isChecked = multiSelectedIds.includes(l.id);
     const isHidden = hiddenLayerIds.has(l.id);
     const pathToLayer = findPathTo(layers, l.id);
-    const isOutside = isGyro && key === 'wallpaper' && pathToLayer != null && !pathToLayer.some((n) => n.name === 'FLOATING' || n.name === 'BACKGROUND');
+    const isOutside = isGyro && key === 'wallpaper' && pathToLayer != null && !pathToLayer.some((n) => isWallpaperRootName(n.name));
 
     const showDropLineBefore = dragOverId === l.id && dropPosition === 'before';
     const showDropLineAfter = dragOverId === l.id && dropPosition === 'after';

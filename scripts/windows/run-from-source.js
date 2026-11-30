@@ -1,0 +1,120 @@
+'use strict';
+// Run CAPlayground from a git checkout (e.g. after Pull in GitHub Desktop) without GitHub Actions.
+// Installs dependencies only when package-lock.json changed, rebuilds only when the commit changed,
+// then serves on 0.0.0.0:3000 (plain HTTP, LAN reachable). Closing the window stops everything.
+const { spawn, spawnSync, execFileSync } = require('child_process');
+const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const repo = path.resolve(__dirname, '..', '..');
+const web = path.join(repo, 'apps', 'web');
+const PORT = Number(process.env.PORT || 3000);
+const isWin = process.platform === 'win32';
+
+function sh(cmd, args) {
+  const r = spawnSync(cmd, args, { cwd: web, stdio: 'inherit', shell: isWin });
+  return r.status === 0;
+}
+
+function gitCommit() {
+  try {
+    const gitDir = path.join(repo, '.git');
+    const head = fs.readFileSync(path.join(gitDir, 'HEAD'), 'utf8').trim();
+    if (!head.startsWith('ref: ')) return head;
+    const ref = head.slice(5);
+    const loose = path.join(gitDir, ref);
+    if (fs.existsSync(loose)) return fs.readFileSync(loose, 'utf8').trim();
+    const packed = fs.readFileSync(path.join(gitDir, 'packed-refs'), 'utf8');
+    const line = packed.split(/\r?\n/).find((l) => l.endsWith(' ' + ref));
+    return line ? line.split(' ')[0] : 'unknown';
+  } catch { return 'unknown'; }
+}
+
+function readStamp(p) { try { return fs.readFileSync(p, 'utf8').trim(); } catch { return ''; } }
+
+// 1. Dependencies
+const lockHash = crypto.createHash('sha1').update(fs.readFileSync(path.join(web, 'package-lock.json'))).digest('hex');
+const lockStamp = path.join(web, 'node_modules', '.cap-lock-hash');
+if (readStamp(lockStamp) !== lockHash) {
+  console.log('Installing dependencies (package-lock.json changed)...');
+  if (!sh('npm', ['ci', '--no-audit', '--no-fund'])) { console.error('npm ci failed.'); process.exit(1); }
+  fs.writeFileSync(lockStamp, lockHash);
+}
+
+// 2. Build when the commit changed (uncommitted edits: delete apps\web\.next to force a rebuild)
+const commit = gitCommit();
+const buildStamp = path.join(web, '.next', '.cap-build-commit');
+if (readStamp(buildStamp) !== commit || !fs.existsSync(path.join(web, '.next', 'BUILD_ID'))) {
+  console.log(`Building ${commit.slice(0, 7)}... (first run after a pull takes a minute or two)`);
+  let ok = sh('npm', ['run', 'build']);
+  if (!ok) { console.log('Build failed, retrying once (Google Fonts download can be flaky)...'); ok = sh('npm', ['run', 'build']); }
+  if (!ok) { console.error('Build failed. See the errors above.'); process.exit(1); }
+  fs.writeFileSync(buildStamp, commit);
+}
+
+// 3. Library folder for "Import from library folder" (library.txt in the repo root, not committed)
+const libFile = path.join(repo, 'library.txt');
+if (!fs.existsSync(libFile)) {
+  fs.writeFileSync(libFile, '# Folder with your .tendies files. One path per line; lines starting with # are ignored.\r\nD:\\TendiesWallpaper\r\n');
+}
+const libLine = readStamp(libFile).split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.startsWith('#'));
+const env = { ...process.env, PORT: String(PORT), HOSTNAME: '0.0.0.0' };
+if (libLine) env.TENDIES_DIR = libLine.replace(/^"(.*)"$/, '$1');
+
+// 3b. Projects folder (projects.txt in the repo root, not committed). "browser" keeps projects in
+//     each browser's own storage instead.
+const projFile = path.join(repo, 'projects.txt');
+if (!fs.existsSync(projFile)) {
+  const def = isWin && fs.existsSync('D:\\') ? 'D:\\CAPlayground Projects' : path.join(os.homedir(), 'Documents', 'CAPlayground Projects');
+  fs.writeFileSync(projFile, '# Folder where CAPlayground saves projects (shared by every browser and phone using this server).\r\n# One path per line; lines starting with # are ignored. Write browser to keep projects in browser storage.\r\n' + def + '\r\n');
+}
+const projLine = readStamp(projFile).split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.startsWith('#'));
+if (projLine && projLine.toLowerCase() !== 'browser') {
+  env.PROJECTS_DIR = projLine.replace(/^"(.*)"$/, '$1');
+  try { fs.mkdirSync(env.PROJECTS_DIR, { recursive: true }); } catch {}
+}
+
+// 4. Free the port if an earlier run of this checkout is still holding it; never touch other programs.
+if (isWin) {
+  try {
+    const ps = `Get-NetTCPConnection -State Listen -LocalPort ${PORT} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique | ` +
+      `ForEach-Object { $c = (Get-CimInstance Win32_Process -Filter "ProcessId=$_" -ErrorAction SilentlyContinue).CommandLine; "$_|$c" }`;
+    const out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', windowsHide: true });
+    for (const l of out.split(/\r?\n/).filter(Boolean)) {
+      const i = l.indexOf('|'); const pid = Number(l.slice(0, i)); const cmd = l.slice(i + 1).toLowerCase();
+      if (!pid || pid === process.pid) continue;
+      if (cmd.includes(web.toLowerCase())) {
+        console.log(`Stopping an earlier CAPlayground server from this folder (PID ${pid}).`);
+        try { execFileSync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' }); } catch {}
+      } else {
+        console.error(`Port ${PORT} is used by another program (PID ${pid}). Close it or set PORT before starting.`);
+        process.exit(1);
+      }
+    }
+  } catch {}
+}
+
+// 5. Serve
+const nextBin = path.join(web, 'node_modules', 'next', 'dist', 'bin', 'next');
+const child = spawn(process.execPath, [nextBin, 'start', '-H', '0.0.0.0', '-p', String(PORT)], { cwd: web, env, stdio: 'inherit' });
+
+const lan = Object.values(os.networkInterfaces()).flat().filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a.address);
+console.log(`\nCAPlayground on this PC:  http://127.0.0.1:${PORT}`);
+for (const ip of lan) console.log(`On your network:          http://${ip}:${PORT}`);
+if (env.TENDIES_DIR) console.log(`Library folder:           ${env.TENDIES_DIR}${fs.existsSync(env.TENDIES_DIR) ? '' : '  (not found - edit library.txt)'}`);
+console.log(`Projects folder:          ${env.PROJECTS_DIR ? env.PROJECTS_DIR + (fs.existsSync(env.PROJECTS_DIR) ? '' : '  (cannot be created - edit projects.txt)') : 'off (projects stay in each browser)'}`);
+console.log('Sign in: admin with an empty password. Close this window or press Ctrl+C to stop.\n');
+if (isWin && !process.env.CAP_NO_BROWSER) spawn('cmd', ['/c', 'start', '', `http://127.0.0.1:${PORT}`], { stdio: 'ignore', detached: true }).unref();
+
+let stopping = false;
+function stop() {
+  if (stopping) return; stopping = true;
+  console.log('\nStopping CAPlayground...');
+  if (isWin && child.pid) { try { execFileSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }); } catch {} }
+  else child.kill('SIGTERM');
+  setTimeout(() => process.exit(0), 300);
+}
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) process.on(sig, stop);
+child.on('exit', (code) => { if (!stopping) process.exit(code ?? 0); });
