@@ -18,7 +18,7 @@ jobs:
     runs-on: windows-latest
     env:
       NODE_VERSION: 20.18.1
-      TAG: ${{ github.event.inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || 'v0.3.5-local' }}
+      TAG: ${{ github.event.inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || 'v0.3.6-local' }}
     defaults:
       run:
         shell: pwsh
@@ -44,6 +44,11 @@ jobs:
       - name: Build
         working-directory: apps/web
         run: npm run build
+
+      - name: UUID helper tests and bundle check (LAN HTTP regression)
+        run: |
+          npx -y node@22 --experimental-strip-types --test scripts/tests/uuid.test.mjs
+          node scripts/tests/check-no-randomuuid.mjs apps/web/.next/static
 
       - name: Package
         run: |
@@ -128,6 +133,8 @@ jobs:
             '- Fixed packaging: static files (icons, templates, videos) were nested in public/public and returned 404.'
             '- Closing the CAPlayground window (or Ctrl+C) stops the server; a leftover server from the same folder is stopped on the next launch.'
             '- LAN access over plain HTTP: server listens on 0.0.0.0:3000. Storage detection now tells an insecure HTTP origin (IndexedDB used) apart from a browser without OPFS.'
+            '- Fixed import over the LAN IP (plain HTTP, e.g. iPhone Safari): "crypto.randomUUID is not a function". All ids now come from one helper that falls back to crypto.getRandomValues; the build fails if any bundle calls crypto.randomUUID() directly.'
+            '- Library import remembers imported files after a browser refresh.'
             '- Mass import: copy .tendies files in Explorer and press Ctrl+V on the Projects page, drag them onto it, or multi-select in Import. Pasting a link opens Import from link.'
             ''
             "Built from ${{ github.sha }}."

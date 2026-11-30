@@ -20,6 +20,11 @@ jobs:
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci
       - run: npm run build
+      - name: UUID helper tests and bundle check (LAN HTTP regression)
+        working-directory: .
+        run: |
+          npx -y node@22 --experimental-strip-types --test scripts/tests/uuid.test.mjs
+          node scripts/tests/check-no-randomuuid.mjs apps/web/.next/static
 
   run-from-source-windows:
     # Checks Start-CAPlayground.bat's script: install, build, serve on 0.0.0.0, LAN reachable, skip rebuild on 2nd run.
