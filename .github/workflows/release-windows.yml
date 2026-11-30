@@ -18,7 +18,7 @@ jobs:
     runs-on: windows-latest
     env:
       NODE_VERSION: 20.18.1
-      TAG: ${{ github.event.inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || 'v0.3.6-local' }}
+      TAG: ${{ github.event.inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || 'v0.3.7-local' }}
     defaults:
       run:
         shell: pwsh
@@ -47,7 +47,7 @@ jobs:
 
       - name: UUID helper tests and bundle check (LAN HTTP regression)
         run: |
-          npx -y node@22 --experimental-strip-types --test scripts/tests/uuid.test.mjs
+          npx -y node@22 --experimental-strip-types --test scripts/tests/uuid.test.mjs scripts/tests/project-store.test.mjs scripts/tests/disk-store-client.test.mjs
           node scripts/tests/check-no-randomuuid.mjs apps/web/.next/static
 
       - name: Package
@@ -91,6 +91,8 @@ jobs:
           New-Item -ItemType Directory -Force "$dir/smoke-lib/Sub" | Out-Null
           Set-Content "$dir/smoke-lib/Sub/one.tendies" 'x'
           Set-Content "$dir/library.txt" "$dir\smoke-lib"
+          $projDir = Join-Path $env:RUNNER_TEMP 'cap-projects'
+          Set-Content "$dir/projects.txt" $projDir
           $p = Start-Process -FilePath "$dir/node.exe" -ArgumentList "launcher.js" -WorkingDirectory $dir -PassThru -NoNewWindow
           Start-Sleep -Seconds 8
           $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1).IPAddress
@@ -104,6 +106,8 @@ jobs:
           try { $l = Invoke-RestMethod "http://127.0.0.1:3000/api/library"; Write-Host "library files: $($l.files.path -join ',')"; if ($l.files.path -notcontains 'Sub/one.tendies') { $fail = $true } } catch { Write-Host "library list FAILED"; $fail = $true }
           try { $r = Invoke-WebRequest "http://127.0.0.1:3000/api/library/file?path=Sub/one.tendies" -UseBasicParsing; Write-Host "library file -> $($r.StatusCode)" } catch { Write-Host "library file FAILED"; $fail = $true }
           try { Invoke-WebRequest "http://127.0.0.1:3000/api/library/file?path=../server.js" -UseBasicParsing | Out-Null; Write-Host "traversal NOT blocked"; $fail = $true } catch { Write-Host "traversal blocked" }
+          & "$env:GITHUB_WORKSPACE/scripts/tests/store-smoke.ps1" -Folder $projDir
+          if ($LASTEXITCODE) { $fail = $true }
           # A second launch must stop the leftover server from the same folder and take over the port.
           $p2 = Start-Process -FilePath "$dir/node.exe" -ArgumentList "launcher.js" -WorkingDirectory $dir -PassThru -NoNewWindow
           Start-Sleep -Seconds 10
@@ -111,7 +115,7 @@ jobs:
           try { $r = Invoke-WebRequest "http://127.0.0.1:3000/" -UseBasicParsing -TimeoutSec 20; Write-Host "second launch -> $($r.StatusCode)" } catch { Write-Host "second launch FAILED"; $fail = $true }
           Stop-Process -Id $p2.Id -Force -ErrorAction SilentlyContinue
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-          Remove-Item -Recurse -Force "$dir/smoke-lib", "$dir/library.txt" -ErrorAction SilentlyContinue
+          Remove-Item -Recurse -Force "$dir/smoke-lib", "$dir/library.txt", "$dir/projects.txt" -ErrorAction SilentlyContinue
           if ($fail) { exit 1 }
 
       - name: Release notes
@@ -135,6 +139,7 @@ jobs:
             '- LAN access over plain HTTP: server listens on 0.0.0.0:3000. Storage detection now tells an insecure HTTP origin (IndexedDB used) apart from a browser without OPFS.'
             '- Fixed import over the LAN IP (plain HTTP, e.g. iPhone Safari): "crypto.randomUUID is not a function". All ids now come from one helper that falls back to crypto.getRandomValues; the build fails if any bundle calls crypto.randomUUID() directly.'
             '- Library import remembers imported files after a browser refresh.'
+            '- Projects are saved as files in a folder on this PC (projects.txt, created on first run; default D:\CAPlayground Projects). Every browser and phone that opens the server sees the same projects, and they survive browser refreshes and cleared browser data. Deleted projects go to the .trash subfolder. Projects already in a browser can be copied over with "Copy to PC folder" on the Projects page; the browser copies are kept. Write browser in projects.txt to go back to per-browser storage.'
             '- Mass import: copy .tendies files in Explorer and press Ctrl+V on the Projects page, drag them onto it, or multi-select in Import. Pasting a link opens Import from link.'
             ''
             "Built from ${{ github.sha }}."

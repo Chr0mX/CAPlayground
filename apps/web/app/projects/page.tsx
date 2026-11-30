@@ -41,7 +41,7 @@ type TendiesBundle = {
   background?: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any };
   wallpaper?: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any };
 };
-import { ensureUniqueProjectName, createProject, updateProject, deleteProject, getProject, listFiles, listProjects, putBlobFile, putTextFile, isUsingOPFS, getStorageStatus } from "@/lib/storage";
+import { ensureUniqueProjectName, createProject, updateProject, deleteProject, getProject, listFiles, listProjects, putBlobFile, putTextFile, isUsingOPFS, getStorageInfo, listBrowserOnlyProjects, copyBrowserProjectToDisk, type StorageInfo, type StorageProject } from "@/lib/storage";
 import { blendModes } from "@/lib/blending";
 import {
   Select,
@@ -275,6 +275,10 @@ function ProjectsContent() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [storageFallback, setStorageFallback] = useState<boolean>(false);
   const [storageInsecure, setStorageInsecure] = useState<boolean>(false);
+  const [storageInfo, setStorageInfo] = useState<StorageInfo | null>(null);
+  const [browserOnly, setBrowserOnly] = useState<StorageProject[]>([]);
+  const [copyState, setCopyState] = useState<{ done: number; total: number; failed: string[] } | null>(null);
+  const [copyResult, setCopyResult] = useState<string | null>(null);
 
   useEffect(() => {
     document.title = "CAPlayground - Projects";
@@ -345,6 +349,27 @@ function ProjectsContent() {
     setIsImportLinkDialogOpen(true);
   }, [searchParams]);
 
+  // Copies projects that are still only in this browser's storage into the PC projects folder.
+  // The browser copies are left untouched.
+  const copyBrowserProjects = async () => {
+    const list = browserOnly;
+    if (!list.length || copyState) return;
+    const failed: string[] = [];
+    setCopyState({ done: 0, total: list.length, failed });
+    for (let i = 0; i < list.length; i++) {
+      try { await copyBrowserProjectToDisk(list[i]); }
+      catch (e: any) { failed.push(`${list[i].name}: ${e?.message || e}`); }
+      setCopyState({ done: i + 1, total: list.length, failed: [...failed] });
+    }
+    const all = await listProjects();
+    setProjects(all.map(p => ({ id: p.id, name: p.name, createdAt: p.createdAt, width: p.width, height: p.height })));
+    setBrowserOnly(await listBrowserOnlyProjects().catch(() => []));
+    setCopyResult(failed.length
+      ? `Copied ${list.length - failed.length} of ${list.length}. Failed: ${failed.join('; ')}`
+      : `Copied ${list.length} project${list.length === 1 ? '' : 's'} to the PC folder. The browser copies were kept.`);
+    setCopyState(null);
+  };
+
   // Local-only build: every project lives on this device.
   const [mergedProjects, setMergedProjects] = useState<any[]>([]);
 
@@ -356,9 +381,11 @@ function ProjectsContent() {
     (async () => {
       try {
         try {
-          const st = await getStorageStatus();
-          setStorageFallback(st !== 'available');
-          setStorageInsecure(st === 'insecure-context');
+          const info = await getStorageInfo();
+          setStorageInfo(info);
+          setStorageFallback(info.backend === 'idb');
+          setStorageInsecure(info.opfs === 'insecure-context');
+          if (info.backend === 'disk') listBrowserOnlyProjects().then(setBrowserOnly).catch(() => {});
         } catch {}
 
         const ls = typeof window !== 'undefined' ? localStorage.getItem('caplayground-projects') : null;
@@ -1440,13 +1467,37 @@ function ProjectsContent() {
             </div>
             <div className="flex items-center gap-2">
               <h1 className="font-sfpro text-3xl md:text-4xl font-bold">Your Projects</h1>
-              {storageFallback && (
+              {storageInfo?.backend === 'disk' ? (
+                <span title={storageInfo.disk.root} className="text-[10px] md:text-xs px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200">
+                  Storage: PC folder
+                </span>
+              ) : storageFallback && (
                 <span className="text-[10px] md:text-xs px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
                   {storageInsecure ? 'Storage: IndexedDB (HTTP network address)' : 'Storage: IndexedDB fallback'}
                 </span>
               )}
             </div>
-            <p className="text-muted-foreground">Create and manage your CoreAnimation projects stored locally on your device.</p>
+            <p className="text-muted-foreground">
+              {storageInfo?.backend === 'disk'
+                ? <>Projects are saved on the PC in <span className="font-mono text-xs break-all">{storageInfo.disk.root}</span>, shared by every device that opens this address.</>
+                : 'Create and manage your CoreAnimation projects stored locally on your device.'}
+            </p>
+            {storageInfo && storageInfo.backend !== 'disk' && storageInfo.disk.error && (
+              <p className="mt-1 text-xs text-destructive">
+                PC projects folder unavailable ({storageInfo.disk.root}): {storageInfo.disk.error}. Saving in this browser instead; fix projects.txt and restart CAPlayground.
+              </p>
+            )}
+            {storageInfo?.backend === 'disk' && browserOnly.length > 0 && (
+              <div className="mt-2 flex flex-wrap items-center gap-2 rounded border border-amber-200 bg-amber-50 dark:bg-amber-950/30 px-3 py-2 text-xs">
+                <span>
+                  {browserOnly.length} project{browserOnly.length === 1 ? ' is' : 's are'} still only in this browser's storage and not listed here.
+                </span>
+                <Button size="sm" variant="outline" className="h-7" disabled={!!copyState} onClick={copyBrowserProjects}>
+                  {copyState ? `Copying ${copyState.done}/${copyState.total}...` : 'Copy to PC folder'}
+                </Button>
+              </div>
+            )}
+            {copyResult && <p className="mt-1 text-xs text-muted-foreground">{copyResult}</p>}
             {/* Search & filters */}
             <div className="mt-4 flex gap-2 items-center">
               <Input

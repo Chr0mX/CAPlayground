@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, X } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { getStorageStatus } from "@/lib/storage";
+import { getStorageInfo } from "@/lib/storage";
 import type { OPFSStatus } from "@/lib/fs";
 
 export function BrowserWarning() {
@@ -19,9 +19,10 @@ export function BrowserWarning() {
     }
 
     async function checkSupport() {
-      const st = await getStorageStatus();
-      setStatus(st);
-      setShowWarning(st !== "available");
+      const info = await getStorageInfo();
+      setStatus(info.opfs);
+      // Projects in the PC folder do not use browser storage, so OPFS availability does not matter.
+      setShowWarning(info.backend !== "disk" && info.opfs !== "available");
     }
 
     checkSupport();

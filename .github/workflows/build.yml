@@ -20,10 +20,10 @@ jobs:
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci
       - run: npm run build
-      - name: UUID helper tests and bundle check (LAN HTTP regression)
+      - name: Unit tests (UUID helper, PC-folder project store) and bundle check
         working-directory: .
         run: |
-          npx -y node@22 --experimental-strip-types --test scripts/tests/uuid.test.mjs
+          npx -y node@22 --experimental-strip-types --test scripts/tests/uuid.test.mjs scripts/tests/project-store.test.mjs scripts/tests/disk-store-client.test.mjs
           node scripts/tests/check-no-randomuuid.mjs apps/web/.next/static
 
   run-from-source-windows:
@@ -38,6 +38,8 @@ jobs:
         shell: pwsh
         run: |
           $env:CAP_NO_BROWSER = '1'
+          $projDir = Join-Path $env:RUNNER_TEMP 'cap-projects'
+          Set-Content projects.txt $projDir
           $p = Start-Process node -ArgumentList 'scripts/windows/run-from-source.js' -PassThru -NoNewWindow -RedirectStandardOutput run1.log
           $ok = $false
           for ($i = 0; $i -lt 90; $i++) { Start-Sleep 5; try { Invoke-WebRequest http://127.0.0.1:3000/ -UseBasicParsing -TimeoutSec 5 | Out-Null; $ok = $true; break } catch {} }
@@ -47,6 +49,9 @@ jobs:
           foreach ($u in @("http://127.0.0.1:3000/projects", "http://localhost:3000/signin", "http://${ip}:3000/icon-light.png", "http://${ip}:3000/api/library")) {
             $r = Invoke-WebRequest $u -UseBasicParsing; Write-Host "$u -> $($r.StatusCode)"
           }
+          if (-not (Select-String -Path run1.log -Pattern 'Projects folder:' -Quiet)) { Write-Host 'projects folder not reported'; exit 1 }
+          ./scripts/tests/store-smoke.ps1 -Folder $projDir
+          if ($LASTEXITCODE) { exit 1 }
           # Second run must reuse the build, stop the first server and take the port.
           $p2 = Start-Process node -ArgumentList 'scripts/windows/run-from-source.js' -PassThru -NoNewWindow -RedirectStandardOutput run2.log
           Start-Sleep 25

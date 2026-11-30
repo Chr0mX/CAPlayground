@@ -63,6 +63,19 @@ const libLine = readStamp(libFile).split(/\r?\n/).map((l) => l.trim()).find((l) 
 const env = { ...process.env, PORT: String(PORT), HOSTNAME: '0.0.0.0' };
 if (libLine) env.TENDIES_DIR = libLine.replace(/^"(.*)"$/, '$1');
 
+// 3b. Projects folder (projects.txt in the repo root, not committed). "browser" keeps projects in
+//     each browser's own storage instead.
+const projFile = path.join(repo, 'projects.txt');
+if (!fs.existsSync(projFile)) {
+  const def = isWin && fs.existsSync('D:\\') ? 'D:\\CAPlayground Projects' : path.join(os.homedir(), 'Documents', 'CAPlayground Projects');
+  fs.writeFileSync(projFile, '# Folder where CAPlayground saves projects (shared by every browser and phone using this server).\r\n# One path per line; lines starting with # are ignored. Write browser to keep projects in browser storage.\r\n' + def + '\r\n');
+}
+const projLine = readStamp(projFile).split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.startsWith('#'));
+if (projLine && projLine.toLowerCase() !== 'browser') {
+  env.PROJECTS_DIR = projLine.replace(/^"(.*)"$/, '$1');
+  try { fs.mkdirSync(env.PROJECTS_DIR, { recursive: true }); } catch {}
+}
+
 // 4. Free the port if an earlier run of this checkout is still holding it; never touch other programs.
 if (isWin) {
   try {
@@ -91,6 +104,7 @@ const lan = Object.values(os.networkInterfaces()).flat().filter((a) => a && a.fa
 console.log(`\nCAPlayground on this PC:  http://127.0.0.1:${PORT}`);
 for (const ip of lan) console.log(`On your network:          http://${ip}:${PORT}`);
 if (env.TENDIES_DIR) console.log(`Library folder:           ${env.TENDIES_DIR}${fs.existsSync(env.TENDIES_DIR) ? '' : '  (not found - edit library.txt)'}`);
+console.log(`Projects folder:          ${env.PROJECTS_DIR ? env.PROJECTS_DIR + (fs.existsSync(env.PROJECTS_DIR) ? '' : '  (cannot be created - edit projects.txt)') : 'off (projects stay in each browser)'}`);
 console.log('Sign in: admin with an empty password. Close this window or press Ctrl+C to stop.\n');
 if (isWin && !process.env.CAP_NO_BROWSER) spawn('cmd', ['/c', 'start', '', `http://127.0.0.1:${PORT}`], { stdio: 'ignore', detached: true }).unref();
 
