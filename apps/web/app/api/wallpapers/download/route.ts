@@ -1,4 +1,8 @@
 import { NextRequest, NextResponse } from "next/server"
+import { authenticate } from "@/lib/auth/guard"
+import { getClientIp } from "@/lib/auth/net"
+import { loadLibrary } from "@/lib/auth/library"
+import { authorizeDownload } from "@/lib/auth/downloads"
 
 export const runtime = 'nodejs'
 
@@ -6,9 +10,8 @@ const RATE_LIMIT_COUNT = 5
 const RATE_LIMIT_WINDOW_MS = 30 * 60 * 1000 // 30 minutes rate limit
 
 function getUserFingerprint(request: NextRequest): string {
-  const ip = request.headers.get('x-forwarded-for') || 
-             request.headers.get('x-real-ip') || 
-             'unknown'
+  // Trusted-proxy aware (see lib/auth/net.ts); raw X-Forwarded-For is client-controlled.
+  const ip = getClientIp(request.headers)
   const userAgent = request.headers.get('user-agent') || 'unknown'
   return `${ip}:${userAgent}`
 }
@@ -20,6 +23,14 @@ export async function POST(request: NextRequest) {
     if (!wallpaperId) {
       return NextResponse.json({ error: "Missing wallpaperId" }, { status: 400 })
     }
+
+    // Permission check lives on the backend: a restricted user gets 403 + a download_denied log row.
+    const auth = await authenticate(request)
+    if (!auth) return NextResponse.json({ error: "Authentication required." }, { status: 401 })
+    const item = (await loadLibrary()).get(String(wallpaperId))
+    if (!item) return NextResponse.json({ error: "Item not found." }, { status: 404 })
+    const denied = await authorizeDownload(auth, item)
+    if (denied) return denied
 
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
     const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY

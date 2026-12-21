@@ -1,0 +1,57 @@
+# Local authentication, groups and download permissions
+
+Everything except `/welcome`, `/tos`, `/privacy`, static assets and the public auth endpoints requires a session.
+Storage is the Supabase project from `.env` (service-role key, server only). The auth tables have RLS enabled with no
+policies, so the public anon key cannot read them.
+
+## Setup
+1. Apply `supabase/migrations/20261221000000_local_auth.sql` (additive, idempotent).
+2. Set `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`; copy the auth block from `.env.example` as needed.
+3. `bun install && bun run build && bun run start` (dev: `bun run dev`). Both use `server.mjs`, which records the real
+   socket peer (Next fills `X-Forwarded-*` itself, so the bypass cannot be decided from headers alone).
+   `start:next` / `dev:next` skip it: no localhost bypass and client IPs log as `unknown` unless `TRUST_PROXY` applies.
+4. Open `/`: with no admin yet, "Get Started" creates the owner (or set `INITIAL_ADMIN_USER` / `INITIAL_ADMIN_PASSWORD`).
+
+## Design notes
+- Passwords: scrypt N=2^17 r=8 p=1 (~128 MiB, ~0.3 s). Passkeys: `@simplewebauthn/server` v14, discoverable, user verification required.
+- Sessions: random 256-bit token in an `HttpOnly; SameSite=Lax` cookie (`Secure` over HTTPS / trusted `X-Forwarded-Proto: https`);
+  only its SHA-256 is stored. Disable, delete, password reset and demotion revoke sessions immediately.
+- CSRF: unsafe methods must be same-origin (Origin / Sec-Fetch-Site / Referer, checked in `middleware.ts`) and, on
+  authenticated routes, carry the per-session `X-CSRF-Token`.
+- Brute force: counted from the auth log (per IP, per IP+username, per username), so it works across serverless instances.
+- Download rule (single place: `lib/auth/permissions.ts`): admin = all; user = union of tags of their groups; no groups or
+  no tags = nothing; items with no tags = admin only; `DOWNLOAD_TAG_MATCH=any|all`.
+- Tags: upstream `wallpapers.json` has none, so each wallpaper gets derived `source:<from>` and `creator:<name>` tags plus
+  admin-assigned tags (Groups page, "Library tags"). Downloads go through `/api/wallpapers/file?id=` which authorises,
+  logs `download_denied` on 403, then pipes the upstream body with `Range` forwarded (206 / Content-Range preserved).
+  The upstream raw GitHub URLs remain public; this gates the app, not GitHub.
+- Streaming: middleware only allows/redirects; it never buffers or touches bodies. The session lookup is read-only (a
+  `last_seen_at` touch at most every 5 min per session). For heavy media use set `AUTH_SESSION_CACHE_SECONDS=5`.
+- Known limit: "Open in Pocket Poster" was removed from the gallery, because that external app cannot send the session cookie.
+
+## Reverse proxy (nginx)
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_http_version 1.1;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host  $host;
+    proxy_buffering off;          # stream files, keep Range/206 snappy
+    proxy_request_buffering off;
+    proxy_read_timeout 3600s;
+}
+```
+With it: `TRUST_PROXY=127.0.0.1,::1`, `AUTH_ORIGIN=https://your.domain`, `AUTH_RP_ID=your.domain`.
+Because the proxy adds forwarding headers, requests through it never get the localhost bypass.
+
+## How to test
+1. Bypass vs proxy: `curl -i localhost:3000/api/auth/me` returns the local admin; `curl -i -H 'X-Forwarded-For: 1.2.3.4' localhost:3000/api/auth/me` returns 401.
+2. First run: `/?preview_auth=1` shows Get Started; create the admin; check `/admin/auth-log` for `user_created` + `login_success`.
+3. Password and passkey: sign out (menu), sign in; add passkeys on `/security`, sign in with "Sign in with Passkey".
+4. Seeking: `curl -s -o /dev/null -D- -H 'Range: bytes=0-99' -b 'caplayground_session=...' localhost:3000/api/wallpapers/file?id=<id>` returns 206 with Content-Range.
+5. Real IPs: sign in through the proxy and confirm your public IP in the Auth Log.
+6. Users page: create a user, Groups page: create a group with tag `source:website`, add the user.
+7. Restricted download: as a user whose groups lack the tag, `GET /api/wallpapers/file?id=<id>` returns 403 and a `download_denied` row appears.

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Menu, X, Sun, Moon, ArrowRight, User, LogOut, LayoutDashboard } from "lucide-react"
 import { useTheme } from "next-themes"
 import { getSupabaseBrowserClient } from "@/lib/supabase"
+import { AuthMenu } from "@/components/auth/auth-menu"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -147,6 +148,7 @@ export function Navigation() {
 
             {/* Right actions */}
             <div className="hidden min-[1045px]:flex items-center gap-4 justify-self-end">
+              <AuthMenu />
               {isSignedIn ? (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
@@ -255,6 +257,13 @@ export function Navigation() {
                   onClick={() => setIsMenuOpen(false)}
                 >
                   Contributors
+                </Link>
+                <Link
+                  href="/security"
+                  className="text-foreground hover:text-accent hover:bg-muted/50 transition-all duration-200 py-3 px-6 rounded-lg mx-2 text-4xl"
+                  onClick={() => setIsMenuOpen(false)}
+                >
+                  Security
                 </Link>
                 {/* bottom primary actions */}
                 <div className="px-2 pt-2 pb-3 my-2">

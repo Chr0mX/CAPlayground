@@ -1,0 +1,109 @@
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
+import { getAuthConfig } from "./config"
+import { db, unwrap } from "./db"
+
+export type Role = "admin" | "user"
+
+export interface SessionUser {
+  id: string
+  username: string
+  role: Role
+}
+
+export interface ResolvedSession {
+  sessionId: string
+  csrfToken: string
+  user: SessionUser
+}
+
+const TOUCH_INTERVAL_MS = 5 * 60_000
+
+export function hashToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex")
+}
+
+export async function createSession(userId: string, ip: string, userAgent: string | null) {
+  const token = randomBytes(32).toString("base64url")
+  const csrf = randomBytes(24).toString("base64url")
+  const ttl = getAuthConfig().sessionTtlMs
+  const expiresAt = new Date(Date.now() + ttl)
+  const res = await db()
+    .from("auth_sessions")
+    .insert({
+      user_id: userId,
+      token_hash: hashToken(token),
+      csrf_token: csrf,
+      expires_at: expiresAt.toISOString(),
+      ip: ip.slice(0, 64),
+      user_agent: userAgent?.slice(0, 300) ?? null,
+    })
+    .select("id")
+    .single()
+  const row = unwrap(res, "create session") as { id: string }
+  return { token, csrf, sessionId: row.id, maxAgeSec: Math.floor(ttl / 1000) }
+}
+
+const cache = new Map<string, { at: number; value: ResolvedSession | null }>()
+
+/** Drop every cached entry; called after any revoke so this instance never serves a stale session. */
+export function clearSessionCache() {
+  cache.clear()
+}
+
+export async function resolveSession(token: string): Promise<ResolvedSession | null> {
+  if (!token || token.length > 200) return null
+  const key = hashToken(token)
+  const ttl = getAuthConfig().sessionCacheMs
+  if (ttl > 0) {
+    const hit = cache.get(key)
+    if (hit && Date.now() - hit.at < ttl) return hit.value
+  }
+
+  const res = await db()
+    .from("auth_sessions")
+    .select("id, csrf_token, expires_at, last_seen_at, user:auth_users!inner(id, username, role, disabled)")
+    .eq("token_hash", key)
+    .maybeSingle()
+  const row = unwrap(res, "resolve session") as any
+  let value: ResolvedSession | null = null
+  if (row) {
+    const user = Array.isArray(row.user) ? row.user[0] : row.user
+    const expired = new Date(row.expires_at).getTime() <= Date.now()
+    if (user && !user.disabled && !expired) {
+      value = { sessionId: row.id, csrfToken: row.csrf_token, user: { id: user.id, username: user.username, role: user.role } }
+      if (Date.now() - new Date(row.last_seen_at).getTime() > TOUCH_INTERVAL_MS) {
+        // Throttled: at most one write per session per 5 minutes, never per request or per byte range.
+        await db().from("auth_sessions").update({ last_seen_at: new Date().toISOString() }).eq("id", row.id)
+      }
+    }
+  }
+  if (ttl > 0) {
+    if (cache.size > 500) cache.clear()
+    cache.set(key, { at: Date.now(), value })
+  }
+  return value
+}
+
+export async function revokeSessionByToken(token: string) {
+  await db().from("auth_sessions").delete().eq("token_hash", hashToken(token))
+  clearSessionCache()
+}
+
+/** Immediately invalidates sessions: all of a user's, or all except `exceptSessionId`. */
+export async function revokeUserSessions(userId: string, exceptSessionId?: string) {
+  let q = db().from("auth_sessions").delete().eq("user_id", userId)
+  if (exceptSessionId) q = q.neq("id", exceptSessionId)
+  const { error } = await q
+  if (error) throw new Error(error.message)
+  clearSessionCache()
+}
+
+export async function purgeExpiredSessions() {
+  await db().from("auth_sessions").delete().lt("expires_at", new Date().toISOString())
+}
+
+export function safeEqual(a: string, b: string): boolean {
+  const x = Buffer.from(a)
+  const y = Buffer.from(b)
+  return x.length === y.length && timingSafeEqual(x, y)
+}
