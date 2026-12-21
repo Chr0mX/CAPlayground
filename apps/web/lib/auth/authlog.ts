@@ -65,7 +65,9 @@ async function maybePrune() {
   if (error) console.error("[auth] log prune failed:", error.message)
 }
 
-const bypassSeen = new Map<string, number>()
+// On globalThis: middleware and route handlers are bundled separately, each with its own module copy.
+const g = globalThis as unknown as { __capBypassSeen?: Map<string, number> }
+const bypassSeen = (g.__capBypassSeen ??= new Map<string, number>())
 
 /** One `localhost_bypass` row per IP per window, not one per asset or video chunk. */
 export async function logBypassOnce(ip: string, userAgent: string | null): Promise<void> {

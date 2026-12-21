@@ -43,7 +43,9 @@ export async function createSession(userId: string, ip: string, userAgent: strin
   return { token, csrf, sessionId: row.id, maxAgeSec: Math.floor(ttl / 1000) }
 }
 
-const cache = new Map<string, { at: number; value: ResolvedSession | null }>()
+// On globalThis so middleware and route handlers (separate bundles) share one cache and one clearSessionCache().
+const g = globalThis as unknown as { __capSessionCache?: Map<string, { at: number; value: ResolvedSession | null }> }
+const cache = (g.__capSessionCache ??= new Map())
 
 /** Drop every cached entry; called after any revoke so this instance never serves a stale session. */
 export function clearSessionCache() {
