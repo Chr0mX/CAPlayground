@@ -60,12 +60,13 @@ const env = { ...process.env, PORT: String(PORT), HOST: '0.0.0.0' };
 //   <root>\projects\<project id>   projects, shared by every account
 //   <root>\imports                   .tendies library (read-only; drop files here)
 //   <root>\user imports              .tendies / .ca / .zip files imported through the editor
-// Root = CAPLAYGROUND_DIR, else the first line of caplayground.txt (repo root, not committed, created on first run;
+// Root = CAPLAYGROUND_DIR, else the first line of caplayground.txt (repo root, not committed, created on first run
+// with <repo>\projects-data; delete the file to reset it to that default;
 // the word "browser" there keeps projects in browser storage instead).
 const rootFile = path.join(repo, 'caplayground.txt');
 if (!env.CAPLAYGROUND_DIR && !env.PROJECTS_DIR) {
   if (!fs.existsSync(rootFile)) {
-    const def = isWin && fs.existsSync('D:\\') ? 'D:\\caplayground' : path.join(os.homedir(), 'Documents', 'caplayground');
+    const def = path.join(repo, 'projects-data');
     fs.writeFileSync(rootFile, '# Folder where CAPlayground keeps its data (projects, imports, user imports).\r\n# One path per line; lines starting with # are ignored. Write browser to keep projects in browser storage.\r\n' + def + '\r\n');
   }
   const rootLine = readStamp(rootFile).split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.startsWith('#'));
@@ -78,6 +79,8 @@ try {
   if (pl && pl.toLowerCase() !== 'browser') legacy.push(pl.replace(/^"(.*)"$/, '$1'));
 } catch {}
 legacy.push(path.join(repo, 'projects-data'));
+// The earlier default root, in case a previous run already moved projects there.
+if (isWin) legacy.push('D:\\caplayground\\projects');
 if (legacy.length) env.CAP_LEGACY_PROJECTS_DIRS = legacy.join(path.delimiter);
 const dataRoot = env.CAPLAYGROUND_DIR || (env.PROJECTS_DIR ? path.dirname(env.PROJECTS_DIR) : '');
 if (dataRoot) {

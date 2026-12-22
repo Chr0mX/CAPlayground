@@ -64,10 +64,10 @@ Because the proxy adds forwarding headers, requests through it never get the loc
 
 ## Server-side storage (projects, imports, user imports)
 Set `CAPLAYGROUND_DIR` (the Windows launcher reads it from `caplayground.txt` in the repo root, created on first run, default
-`D:\caplayground`; the word `browser` turns server storage off) and the server keeps one tidy folder:
+`<repo>\projects-data`; delete the file to reset it, the word `browser` turns server storage off) and the server keeps one tidy folder:
 
 ```
-D:\caplayground
+projects-data\            (or wherever the root points)
   projects\<project id>\        meta.json + the project's files, shared by every signed-in account
   imports\                      read-only .tendies library: drop files here (API: /api/store/imports, no UI yet)
   user imports\                 .tendies / .ca / .zip files imported in the editor (saved automatically)
