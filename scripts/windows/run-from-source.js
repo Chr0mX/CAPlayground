@@ -56,6 +56,9 @@ if (readStamp(buildStamp) !== commit || !fs.existsSync(path.join(web, '.next', '
 }
 
 const env = { ...process.env, PORT: String(PORT), HOST: '0.0.0.0' };
+// Server-side project storage (one sub-folder per account). Set PROJECTS_DIR yourself to put it elsewhere.
+if (!env.PROJECTS_DIR) env.PROJECTS_DIR = path.join(repo, 'projects-data');
+try { fs.mkdirSync(env.PROJECTS_DIR, { recursive: true }); } catch {}
 
 // 4. Free the port if an earlier run of this checkout is still holding it; never touch other programs.
 if (isWin) {
@@ -84,6 +87,7 @@ const child = spawn(process.execPath, [path.join(web, 'server.mjs')], { cwd: web
 const lan = Object.values(os.networkInterfaces()).flat().filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a.address);
 console.log(`\nCAPlayground on this PC:  http://127.0.0.1:${PORT}`);
 for (const ip of lan) console.log(`On your network:          http://${ip}:${PORT}`);
+console.log(`Projects folder:          ${env.PROJECTS_DIR}`);
 console.log('Opened from this PC (127.0.0.1) you are the local admin without signing in; every other device must sign in.');
 console.log('First run on a new database: use "Get Started" to create the admin. Close this window or press Ctrl+C to stop.\n');
 if (isWin && !process.env.CAP_NO_BROWSER) spawn('cmd', ['/c', 'start', '', `http://127.0.0.1:${PORT}`], { stdio: 'ignore', detached: true }).unref();

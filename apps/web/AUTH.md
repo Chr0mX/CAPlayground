@@ -58,3 +58,11 @@ Because the proxy adds forwarding headers, requests through it never get the loc
 5. Real IPs: sign in through the proxy and confirm your public IP in the Auth Log.
 6. Users page: create a user, Groups page: create a group with tag `source:website`, add the user.
 7. Restricted download: as a user whose groups lack the tag, `GET /api/wallpapers/file?id=<id>` returns 403 and a `download_denied` row appears.
+
+## Server-side project storage
+Set `PROJECTS_DIR` (the Windows launcher defaults it to `projects-data/` in the repo root) and projects live on the server in
+`<PROJECTS_DIR>/<account id>/<project id>/` (`meta.json` plus the project's files), one folder per account; the localhost-bypass
+admin uses `local/`. Accounts cannot see each other's projects. Paths are validated (no `..`, absolute or backslash paths), writes
+are atomic (temp file + rename) and each file is capped by `PROJECT_MAX_FILE_MB` (default 256). The first time a browser loads the
+projects list it copies its existing browser projects to the server (the local copy is kept). API: `/api/store/*`.
+Unset `PROJECTS_DIR` to go back to browser storage.

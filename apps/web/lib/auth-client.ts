@@ -25,6 +25,12 @@ async function ensureCsrf() {
   csrfToken = res.ok ? ((await res.json()) as Me).csrfToken : null
 }
 
+/** Headers for hand-rolled unsafe fetches (binary bodies) that cannot go through api(). */
+export async function csrfHeaders(): Promise<Record<string, string>> {
+  await ensureCsrf()
+  return csrfToken ? { "X-CSRF-Token": csrfToken } : {}
+}
+
 export function resetCsrf(token?: string | null) {
   csrfToken = token
 }
