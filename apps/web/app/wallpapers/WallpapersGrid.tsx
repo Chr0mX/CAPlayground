@@ -17,7 +17,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog"
-import { getSupabaseBrowserClient } from "@/lib/supabase"
+import { AUTH_ENABLED, getSupabaseBrowserClient } from "@/lib/supabase"
 import type { AnyLayer, CAAsset, CAProjectBundle } from "@/lib/ca/types"
 import { ensureUniqueProjectName, createProject, listProjects, putBlobFile, putTextFile } from "@/lib/storage"
 import { useToast } from "@/hooks/use-toast"
@@ -38,13 +38,15 @@ interface WallpapersResponse {
   wallpapers: WallpaperItem[]
 }
 
+// Authorised download endpoint: checks the user's groups, then streams the file (Range supported).
+const fileRoute = (id: string | number) => `/api/wallpapers/file?id=${encodeURIComponent(String(id))}`
+
 function isVideo(src: string) {
   const lower = src.toLowerCase()
   return lower.endsWith(".mp4") || lower.endsWith(".mov") || lower.includes("/video/")
 }
 
 export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
-  console.log('WallpapersGrid loaded with data:', data.wallpapers.map(w => ({ name: w.name, id: w.id })))
   const supabase = getSupabaseBrowserClient()
   const searchParams = useSearchParams()
   const router = useRouter()
@@ -58,22 +60,34 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
   const [downloadStats, setDownloadStats] = useState<Record<string, number>>({})
   const [sortBy, setSortBy] = useState<'default' | 'newest' | 'downloads' | 'least-downloads'>('downloads')
   const [isIOS, setIsIOS] = useState(false)
+  // Download permissions (UI hint only; /api/wallpapers/file enforces them). null = not loaded yet -> fail closed.
+  const [perm, setPerm] = useState<{ all: boolean; allowedIds: Set<string> } | null>(null)
+  const canGet = useCallback(
+    (id: string | number) => !!perm && (perm.all || perm.allowedIds.has(String(id))),
+    [perm],
+  )
+
+  useEffect(() => {
+    fetch('/api/wallpapers/permissions', { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : null))
+      .then((p: { all: boolean; allowedIds: string[] } | null) => {
+        if (p) setPerm({ all: !!p.all, allowedIds: new Set((p.allowedIds || []).map(String)) })
+      })
+      .catch(() => {})
+  }, [])
   const [expandedWallpaper, setExpandedWallpaper] = useState<WallpaperItem | null>(null)
   const [copiedWallpaperId, setCopiedWallpaperId] = useState<string | number | null>(null)
 
   const trackDownload = useCallback((wallpaperId: string, wallpaperName: string) => {
-    console.log('Tracking download for wallpaper:', wallpaperId, wallpaperName)
     fetch('/api/wallpapers/download', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ wallpaperId, name: wallpaperName }),
     })
       .then(res => {
-        console.log('Download tracking response:', res.status, res.statusText)
         return res.json()
       })
       .then(data => {
-        console.log('Download tracking result:', data)
         if (data.counted === false) {
           console.warn('Download not counted due to rate limit')
         }
@@ -86,9 +100,8 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
       setImportingWallpaper(item.name)
       trackDownload(String(item.id), item.name)
 
-      const fileUrl = `${data.base_url}${item.file}`
-
-      const response = await fetch(fileUrl)
+      const response = await fetch(fileRoute(item.id))
+      if (response.status === 403) throw new Error('Your groups do not allow downloading this wallpaper')
       if (!response.ok) throw new Error('Failed to download wallpaper')
       const blob = await response.blob()
 
@@ -249,17 +262,14 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
   }, [searchParams, data.wallpapers, handleOpenInEditor, router])
 
   useEffect(() => {
-    console.log('Fetching download stats...')
     fetch('/api/wallpapers/stats')
       .then(res => res.json())
       .then((stats: Array<{ id: string; downloads: number }> | { error: string }) => {
-        console.log('Download stats received:', stats)
         if (Array.isArray(stats)) {
           const statsMap = stats.reduce((acc, stat) => {
             acc[stat.id] = stat.downloads
             return acc
           }, {} as Record<string, number>)
-          console.log('Stats map:', statsMap)
           setDownloadStats(statsMap)
         } else {
           console.warn('Stats API returned error:', stats)
@@ -335,12 +345,14 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
   return (
     <div className="space-y-6">
       <div className="max-w-xl mx-auto w-full space-y-3">
-        <div className="flex justify-center">
-          <Button onClick={() => setIsSubmitDialogOpen(true)} className="gap-2">
-            <Upload className="h-4 w-4" />
-            Submit Wallpaper
-          </Button>
-        </div>
+        {AUTH_ENABLED && (
+          <div className="flex justify-center">
+            <Button onClick={() => setIsSubmitDialogOpen(true)} className="gap-2">
+              <Upload className="h-4 w-4" />
+              Submit Wallpaper
+            </Button>
+          </div>
+        )}
         <div className="flex gap-3">
           <Input
             value={q}
@@ -368,7 +380,8 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
       <div className="grid gap-6 sm:gap-7 md:gap-8 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
         {filtered.map((item) => {
           const previewUrl = `${data.base_url}${item.preview}`
-          const fileUrl = `${data.base_url}${item.file}`
+          const fileUrl = fileRoute(item.id)
+          const allowed = canGet(item.id)
           return (
             <Card
               key={`${item.name}-${item.file}`}
@@ -414,6 +427,7 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
                 <div className="flex flex-col gap-2">
                   <Button
                     className="w-full"
+                    disabled={!allowed}
                     onClick={(e) => {
                       e.stopPropagation()
                       trackDownload(String(item.id), item.name)
@@ -423,28 +437,13 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
                     <Download className="h-4 w-4 mr-2" />
                     Download .tendies
                   </Button>
-                  {isIOS && (
-                    <Button
-                      className="w-full"
-                      asChild
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        trackDownload(String(item.id), item.name)
-                      }}
-                    >
-                      <a href={`pocketposter://download?url=${encodeURIComponent(fileUrl)}`}>
-                        <Download className="h-4 w-4 mr-2" />
-                        Open in Pocket Poster
-                      </a>
-                    </Button>
-                  )}
                   <Button
                     variant="outline"
                     onClick={(e) => {
                       e.stopPropagation()
                       handleOpenInEditor(item)
                     }}
-                    disabled={importingWallpaper === item.name}
+                    disabled={!allowed || importingWallpaper === item.name}
                     className="w-full"
                   >
                     <Edit className="h-4 w-4 mr-2" />
@@ -488,7 +487,8 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
         <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
           {expandedWallpaper && (() => {
             const previewUrl = `${data.base_url}${expandedWallpaper.preview}`
-            const fileUrl = `${data.base_url}${expandedWallpaper.file}`
+            const fileUrl = fileRoute(expandedWallpaper.id)
+            const allowed = canGet(expandedWallpaper.id)
             return (
               <>
                 <DialogHeader>
@@ -538,9 +538,13 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
                   )}
 
                   {/* Action Buttons */}
+                  {perm && !allowed && (
+                    <p className="text-sm text-muted-foreground">Your groups do not allow downloading this wallpaper.</p>
+                  )}
                   <div className="flex flex-col gap-3">
                     <Button
                       className="w-full"
+                      disabled={!allowed}
                       onClick={() => {
                         trackDownload(String(expandedWallpaper.id), expandedWallpaper.name)
                         window.open(fileUrl, '_blank')
@@ -549,27 +553,13 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
                       <Download className="h-4 w-4 mr-2" />
                       Download .tendies
                     </Button>
-                    {isIOS && (
-                      <Button
-                        className="w-full"
-                        asChild
-                        onClick={() => {
-                          trackDownload(String(expandedWallpaper.id), expandedWallpaper.name)
-                        }}
-                      >
-                        <a href={`pocketposter://download?url=${encodeURIComponent(fileUrl)}`}>
-                          <Download className="h-4 w-4 mr-2" />
-                          Open in Pocket Poster
-                        </a>
-                      </Button>
-                    )}
                     <Button
                       variant="outline"
                       onClick={() => {
                         setExpandedWallpaper(null)
                         handleOpenInEditor(expandedWallpaper)
                       }}
-                      disabled={importingWallpaper === expandedWallpaper.name}
+                      disabled={!allowed || importingWallpaper === expandedWallpaper.name}
                       className="w-full"
                     >
                       <Edit className="h-4 w-4 mr-2" />

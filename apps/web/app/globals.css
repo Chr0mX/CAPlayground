@@ -1,4 +1,4 @@
-@import url("https://api.fontshare.com/v2/css?f[]=satoshi@400,500,700&display=swap");
+/* Heading font (Satoshi) is loaded without blocking by components/font-loader.tsx; the system font stack below is the offline fallback. */
 @import "tailwindcss";
 @import "tw-animate-css";
 

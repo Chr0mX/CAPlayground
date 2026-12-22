@@ -74,19 +74,19 @@ export default function AuthPage() {
           <Card className="border-border/80 shadow-none">
             <CardHeader className="text-center">
               <CardTitle className="text-3xl md:text-4xl font-bold">
-                Sign in disabled
+                Cloud sign-in is off
               </CardTitle>
             </CardHeader>
             <CardContent>
               <div className="space-y-5">
                 <p className="text-sm text-muted-foreground">
-                  Authentication is disabled in this environment because
-                  required environment variables are not set.
+                  This page is for optional cloud accounts (project sync), which need a Supabase project
+                  (<code>NEXT_PUBLIC_SUPABASE_URL</code>, <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code>).
                 </p>
                 <p className="text-sm text-muted-foreground">
-                  The rest of the site still works. To enable accounts, set{" "}
-                  <code>NEXT_PUBLIC_SUPABASE_URL</code> and{" "}
-                  <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code>.
+                  You do not need them to use this server: signing in here uses its own local accounts.
+                  Manage yours, including password and passkeys, under Account &amp; Security. Settings are in{" "}
+                  <code>caplayground.env</code>.
                 </p>
                 <div className="flex gap-3">
                   <Link href="/">
@@ -94,8 +94,8 @@ export default function AuthPage() {
                       Go to Home
                     </Button>
                   </Link>
-                  <Link href="/docs">
-                    <Button variant="outline">Docs</Button>
+                  <Link href="/security">
+                    <Button variant="outline">Account &amp; Security</Button>
                   </Link>
                 </div>
               </div>

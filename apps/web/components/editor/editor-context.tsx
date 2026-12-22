@@ -49,8 +49,11 @@ export type EditorContextValue = {
   setDoc: React.Dispatch<React.SetStateAction<ProjectDocument | null>>;
   activeCA: 'background' | 'floating' | 'wallpaper';
   setActiveCA: (v: 'background' | 'floating' | 'wallpaper') => void;
-  savingStatus: 'idle' | 'saving' | 'saved';
+  savingStatus: 'idle' | 'saving' | 'saved' | 'error';
   lastSavedAt?: number;
+  /** Set while the last save failed. status 401 = signed out, 403 = security check, 413 = file too large. */
+  saveError: { message: string; status?: number } | null;
+  retrySave: () => Promise<void>;
   flushPersist: () => Promise<void>;
   cleanupAssets: () => Promise<void>;
   addTextLayer: () => void;
@@ -108,7 +111,15 @@ export function EditorProvider({
   children: React.ReactNode;
 }) {
   const [doc, setDoc] = useState<ProjectDocument | null>(null);
-  const [savingStatus, setSavingStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [savingStatus, setSavingStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [saveError, setSaveError] = useState<{ message: string; status?: number } | null>(null);
+  const dirtyRef = useRef(false); // edits not yet confirmed saved (also covers in-flight and failed saves)
+  const seqRef = useRef(0);
+  const retryTimerRef = useRef<number | null>(null);
+  const retryCountRef = useRef(0);
+  const boilerplateRef = useRef<Set<string>>(new Set());
+  const pendingAssetsRef = useRef<Map<string, Blob>>(new Map());
+  const doSaveRef = useRef<() => Promise<void>>(() => Promise.resolve());
   const [lastSavedAt, setLastSavedAt] = useState<number | undefined>(undefined);
   const saveTimerRef = useRef<number | null>(null);
   const lastSavePromiseRef = useRef<Promise<void> | null>(null);
@@ -404,20 +415,74 @@ export function EditorProvider({
     })();
   }, [doc, projectId, initialMeta.id, initialMeta.name, initialMeta.width, initialMeta.height, initialMeta.background]);
 
+  const describeSaveError = (e: unknown): { message: string; status?: number } => {
+    const status = typeof (e as any)?.status === 'number' ? ((e as any).status as number) : undefined;
+    if (status === 401) return { status, message: 'Your session has ended, so changes are not being saved. Sign in again to keep your work.' };
+    if (status === 403) return { status, message: 'The server refused the save (security check). Reload the page, then try again.' };
+    if (status === 413) return { status, message: ((e as Error).message || 'A file is larger than the server allows.') };
+    if (status === 404) return { status, message: 'This project no longer exists on the server.' };
+    if ((e as any)?.name === 'QuotaExceededError') return { message: 'Browser storage is full, so changes are not being saved.' };
+    if (e instanceof TypeError) return { message: "Can't reach the server. Retrying automatically; your changes are kept in this tab." };
+    return { status, message: `Saving failed: ${(e as Error)?.message || 'unknown error'}` };
+  };
+
+  const reportSaveError = useCallback((e: unknown) => {
+    const info = describeSaveError(e);
+    setSaveError(info);
+    setSavingStatus('error');
+    dirtyRef.current = true;
+    return info;
+  }, []);
+
   const doSave = useCallback((snapshot?: ProjectDocument): Promise<void> => {
     const snap = snapshot ?? doc;
     if (!snap) return Promise.resolve();
+    const seq = seqRef.current;
     setSavingStatus('saving');
     const p = writeToIndexedDB(snap)
       .then(() => {
-        setSavingStatus('saved');
+        retryCountRef.current = 0;
+        if (retryTimerRef.current) { window.clearTimeout(retryTimerRef.current); retryTimerRef.current = null; }
+        setSaveError(null);
+        if (seq === seqRef.current && pendingAssetsRef.current.size === 0) {
+          dirtyRef.current = false;
+          setSavingStatus('saved');
+        }
         setLastSavedAt(Date.now());
       })
-      .catch(() => {
+      .catch((e) => {
+        const info = reportSaveError(e);
+        // Sign-in, security-check, size and missing-project problems need the user; everything else retries with backoff.
+        if (info.status === 401 || info.status === 403 || info.status === 413 || info.status === 404) return;
+        const delays = [2000, 5000, 15000, 30000];
+        const wait = delays[Math.min(retryCountRef.current++, delays.length - 1)];
+        if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = window.setTimeout(() => { retryTimerRef.current = null; void doSaveRef.current(); }, wait);
       });
     lastSavePromiseRef.current = p;
     return p;
-  }, [doc]);
+  }, [doc, reportSaveError]);
+  doSaveRef.current = () => doSave();
+
+  /** Stores an imported asset; on failure it is remembered and re-sent with the next save instead of being dropped. */
+  const putAsset = useCallback(async (assetPath: string, file: Blob) => {
+    try {
+      await putBlobFile(projectId, assetPath, file);
+    } catch (e) {
+      pendingAssetsRef.current.set(assetPath, file);
+      const info = reportSaveError(e);
+      if (info.status !== 401 && info.status !== 403 && info.status !== 413 && info.status !== 404) {
+        if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = window.setTimeout(() => { retryTimerRef.current = null; void doSaveRef.current(); }, 5000);
+      }
+    }
+  }, [projectId, reportSaveError]);
+
+  const retrySave = useCallback(async () => {
+    retryCountRef.current = 0;
+    await flushPersistRef.current();
+  }, []);
+  const flushPersistRef = useRef<() => Promise<void>>(() => Promise.resolve());
 
   const flushPersist = useCallback(async () => {
     if (saveTimerRef.current) {
@@ -426,6 +491,7 @@ export function EditorProvider({
     }
     await doSave();
   }, [doSave]);
+  flushPersistRef.current = flushPersist;
 
   const persist = useCallback(() => {
     if (!doc) return;
@@ -433,6 +499,8 @@ export function EditorProvider({
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
+    seqRef.current++;
+    dirtyRef.current = true;
     setSavingStatus('saving');
     saveTimerRef.current = window.setTimeout(() => {
       saveTimerRef.current = null;
@@ -466,7 +534,40 @@ export function EditorProvider({
     };
   }, [flushPersist]);
 
+  // Warn before the tab closes or reloads while edits are unsaved, retry when the network returns,
+  // and flush when the editor is left through in-app navigation.
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (dirtyRef.current || pendingAssetsRef.current.size > 0) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    const onOnline = () => { if (dirtyRef.current) { retryCountRef.current = 0; void doSaveRef.current(); } };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('online', onOnline);
+      if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+      if (dirtyRef.current) void doSaveRef.current();
+    };
+  }, []);
+
+  // index.xml and assetManifest.caml never change, so they are written once per path instead of on every autosave.
+  const putTextOnce = useCallback(async (filePath: string, content: string) => {
+    const key = `${projectId}|${filePath}`;
+    if (boilerplateRef.current.has(key)) return;
+    await putTextFile(projectId, filePath, content);
+    boilerplateRef.current.add(key);
+  }, [projectId]);
+
   const writeToIndexedDB = useCallback(async (snapshot: ProjectDocument) => {
+    // Assets whose upload failed earlier go first, so a successful save really means everything is stored.
+    for (const [assetPath, file] of [...pendingAssetsRef.current]) {
+      await putBlobFile(projectId, assetPath, file);
+      pendingAssetsRef.current.delete(assetPath);
+    }
     try {
       const folder = `${snapshot.meta.name}.ca`;
       const prefix = `${folder}/`;
@@ -545,11 +646,12 @@ export function EditorProvider({
         }
         await putTextFile(projectId, `${prefix}${caFolder}/main.caml`, caml);
         const indexXml = `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n  <key>rootDocument</key>\n  <string>main.caml</string>\n</dict>\n</plist>`;
-        await putTextFile(projectId, `${prefix}${caFolder}/index.xml`, indexXml);
+        await putTextOnce(`${prefix}${caFolder}/index.xml`, indexXml);
         const assetManifest = `<?xml version="1.0" encoding="UTF-8"?>\n\n<caml xmlns="http://www.apple.com/CoreAnimation/1.0">\n  <MicaAssetManifest>\n    <modules type="NSArray"/>\n  </MicaAssetManifest>\n</caml>`;
-        await putTextFile(projectId, `${prefix}${caFolder}/assetManifest.caml`, assetManifest);
+        await putTextOnce(`${prefix}${caFolder}/assetManifest.caml`, assetManifest);
       }
     } catch (e) {
+      throw e; // surfaced by doSave as a visible, retried save error
     }
   }, [projectId]);
 
@@ -656,7 +758,7 @@ export function EditorProvider({
       const caFolder = (currentKey === 'floating') ? 'Floating.ca' : (currentKey === 'wallpaper') ? 'Wallpaper.ca' : 'Background.ca';
       const projName = doc?.meta.name || initialMeta.name;
       const folder = `${projName}.ca`;
-      await putBlobFile(projectId, `${folder}/${caFolder}/assets/${safe}`, fileToUpload);
+      await putAsset(`${folder}/${caFolder}/assets/${safe}`, fileToUpload);
     } catch { }
     const dataURL = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
@@ -722,7 +824,7 @@ export function EditorProvider({
       const caFolder = (currentKey === 'floating') ? 'Floating.ca' : (currentKey === 'wallpaper') ? 'Wallpaper.ca' : 'Background.ca';
       const projName = doc?.meta.name || initialMeta.name;
       const folder = `${projName}.ca`;
-      await putBlobFile(projectId, `${folder}/${caFolder}/assets/${safe}`, fileToUpload);
+      await putAsset(`${folder}/${caFolder}/assets/${safe}`, fileToUpload);
     } catch { }
     assetCache.set(layerId, '');
 
@@ -758,7 +860,7 @@ export function EditorProvider({
       const caFolder = (currentKey === 'floating') ? 'Floating.ca' : (currentKey === 'wallpaper') ? 'Wallpaper.ca' : 'Background.ca';
       const projName = doc?.meta.name || initialMeta.name;
       const folder = `${projName}.ca`;
-      await putBlobFile(projectId, `${folder}/${caFolder}/assets/${safe}`, fileToUpload);
+      await putAsset(`${folder}/${caFolder}/assets/${safe}`, fileToUpload);
     } catch { }
 
     setDoc((prev) => {
@@ -804,7 +906,7 @@ export function EditorProvider({
       const caFolder = (currentKey === 'floating') ? 'Floating.ca' : (currentKey === 'wallpaper') ? 'Wallpaper.ca' : 'Background.ca';
       const projName = doc?.meta.name || initialMeta.name;
       const folder = `${projName}.ca`;
-      await putBlobFile(projectId, `${folder}/${caFolder}/assets/${safe}`, fileToUpload);
+      await putAsset(`${folder}/${caFolder}/assets/${safe}`, fileToUpload);
     } catch { }
 
     setDoc((prev) => {
@@ -923,7 +1025,7 @@ export function EditorProvider({
       const caFolder = (currentKey === 'floating') ? 'Floating.ca' : (currentKey === 'wallpaper') ? 'Wallpaper.ca' : 'Background.ca';
       const projName = doc?.meta.name || initialMeta.name;
       const folder = `${projName}.ca`;
-      await putBlobFile(projectId, `${folder}/${caFolder}/assets/${safe}`, fileToUpload);
+      await putAsset(`${folder}/${caFolder}/assets/${safe}`, fileToUpload);
     } catch { }
 
     setDoc((prev) => {
@@ -1777,6 +1879,8 @@ export function EditorProvider({
     setActiveCA: (v) => setDoc((prev) => (prev ? { ...prev, activeCA: v } : prev)),
     savingStatus,
     lastSavedAt,
+    saveError,
+    retrySave,
     flushPersist,
     cleanupAssets,
     addTextLayer,
@@ -1820,6 +1924,8 @@ export function EditorProvider({
     setDoc,
     savingStatus,
     lastSavedAt,
+    saveError,
+    retrySave,
     flushPersist,
     cleanupAssets,
     addTextLayer,

@@ -1,6 +1,7 @@
 import { isOPFSSupported, ensureDir, writeText, writeBlob, readText, readFile, listDir, remove, exists } from './fs';
 import type { IDBProject, IDBFileRecord } from './idb';
 import * as idb from './idb';
+import * as srv from './server-store-client';
 
 const ROOT_DIR = 'caplayground';
 const PROJECTS_DIR = `${ROOT_DIR}/projects`;
@@ -181,7 +182,7 @@ async function opfs_deleteFile(projectId: string, path: string): Promise<void> {
   await remove(full, { recursive: false });
 }
 
-export async function listProjects(): Promise<StorageProject[]> {
+async function local_listProjects(): Promise<StorageProject[]> {
   const supported = await isUsingOPFS();
   if (supported) {
     await migrateToOPFSIfNeeded();
@@ -190,61 +191,61 @@ export async function listProjects(): Promise<StorageProject[]> {
   return idb.listProjects();
 }
 
-export async function getProject(id: string): Promise<StorageProject | undefined> {
+async function local_getProject(id: string): Promise<StorageProject | undefined> {
   const supported = await isUsingOPFS();
   if (supported) return opfs_getProject(id);
   return idb.getProject(id);
 }
 
-export async function createProject(p: StorageProject): Promise<void> {
+async function local_createProject(p: StorageProject): Promise<void> {
   const supported = await isUsingOPFS();
   if (supported) return opfs_createProject(p);
   return idb.createProject(p);
 }
 
-export async function updateProject(p: StorageProject): Promise<void> {
+async function local_updateProject(p: StorageProject): Promise<void> {
   const supported = await isUsingOPFS();
   if (supported) return opfs_updateProject(p);
   return idb.updateProject(p);
 }
 
-export async function deleteProject(id: string): Promise<void> {
+async function local_deleteProject(id: string): Promise<void> {
   const supported = await isUsingOPFS();
   if (supported) return opfs_deleteProject(id);
   return idb.deleteProject(id);
 }
 
-export async function putTextFile(projectId: string, path: string, data: string): Promise<void> {
+async function local_putTextFile(projectId: string, path: string, data: string): Promise<void> {
   const supported = await isUsingOPFS();
   if (supported) return opfs_putTextFile(projectId, path, data);
   return idb.putTextFile(projectId, path, data);
 }
 
-export async function putBlobFile(projectId: string, path: string, data: Blob | ArrayBuffer): Promise<void> {
+async function local_putBlobFile(projectId: string, path: string, data: Blob | ArrayBuffer): Promise<void> {
   const supported = await isUsingOPFS();
   if (supported) return opfs_putBlobFile(projectId, path, data);
   return idb.putBlobFile(projectId, path, data);
 }
 
-export async function putBlobFilesBatch(projectId: string, files: Array<{ path: string; data: Blob | ArrayBuffer }>): Promise<void> {
+async function local_putBlobFilesBatch(projectId: string, files: Array<{ path: string; data: Blob | ArrayBuffer }>): Promise<void> {
   const supported = await isUsingOPFS();
   if (supported) return opfs_putBlobFilesBatch(projectId, files);
   return idb.putBlobFilesBatch(projectId, files);
 }
 
-export async function getFile(projectId: string, path: string): Promise<StorageFileRecord | undefined> {
+async function local_getFile(projectId: string, path: string): Promise<StorageFileRecord | undefined> {
   const supported = await isUsingOPFS();
   if (supported) return opfs_getFile(projectId, path);
   return idb.getFile(projectId, path);
 }
 
-export async function listFiles(projectId: string, prefix?: string): Promise<StorageFileRecord[]> {
+async function local_listFiles(projectId: string, prefix?: string): Promise<StorageFileRecord[]> {
   const supported = await isUsingOPFS();
   if (supported) return opfs_listFiles(projectId, prefix);
   return idb.listFiles(projectId, prefix);
 }
 
-export async function deleteFile(projectId: string, path: string): Promise<void> {
+async function local_deleteFile(projectId: string, path: string): Promise<void> {
   const supported = await isUsingOPFS();
   if (supported) return opfs_deleteFile(projectId, path);
   return idb.deleteFile(projectId, path);
@@ -256,4 +257,86 @@ export async function ensureUniqueProjectName(base: string): Promise<string> {
   let i = 1;
   while (existing.includes(`${base} (${i})`)) i++;
   return `${base} (${i})`;
+}
+
+
+// ---- Public API: server storage when enabled (PROJECTS_DIR on the server), else browser storage ----
+
+let serverOn: Promise<boolean> | null = null
+function useServer(): Promise<boolean> {
+  serverOn ??= srv.serverStoreInfo().then((i) => i.enabled)
+  return serverOn
+}
+
+/** One-time copy of this browser's projects to the server (never deletes the local copy). */
+let migration: Promise<void> | null = null
+function migrateLocalToServer(): Promise<void> {
+  migration ??= (async () => {
+    const info = await srv.serverStoreInfo()
+    const flag = `caplay_server_migrated_v1:${info.userKey}`
+    if (typeof window === 'undefined' || localStorage.getItem(flag) === 'true') return
+    try {
+      const remote = new Set((await srv.listProjects()).map((p) => p.id))
+      let failed = 0
+      for (const p of await local_listProjects()) {
+        if (!remote.has(p.id)) await srv.createProject(p)
+        // Copy files the server does not have yet, so an interrupted earlier run is completed rather than skipped.
+        const have = new Set((await srv.listFilePaths(p.id)))
+        for (const f of await local_listFiles(p.id)) {
+          if (/(^|\/)meta\.json$/.test(f.path) && f.path.split('/').length === 2) continue // project metadata is stored separately
+          if (have.has(f.path)) continue
+          try {
+            if (f.type === 'text') await srv.putText(p.id, f.path, String(f.data))
+            else await srv.putBlob(p.id, f.path, f.data as ArrayBuffer)
+          } catch { failed++ }
+        }
+      }
+      if (failed === 0) localStorage.setItem(flag, 'true')
+      else migration = null // retry on next load
+    } catch {
+      migration = null // retry on next load
+    }
+  })()
+  return migration
+}
+
+export async function listProjects(): Promise<StorageProject[]> {
+  if (await useServer()) { await migrateLocalToServer(); return srv.listProjects() }
+  return local_listProjects()
+}
+export async function getProject(id: string): Promise<StorageProject | undefined> {
+  return (await useServer()) ? srv.getProject(id) : local_getProject(id)
+}
+export async function createProject(p: StorageProject): Promise<void> {
+  return (await useServer()) ? srv.createProject(p) : local_createProject(p)
+}
+export async function updateProject(p: StorageProject): Promise<void> {
+  return (await useServer()) ? srv.updateProject(p) : local_updateProject(p)
+}
+export async function deleteProject(id: string): Promise<void> {
+  return (await useServer()) ? srv.deleteProject(id) : local_deleteProject(id)
+}
+export async function putTextFile(projectId: string, path: string, data: string): Promise<void> {
+  return (await useServer()) ? srv.putText(projectId, path, data) : local_putTextFile(projectId, path, data)
+}
+export async function putBlobFile(projectId: string, path: string, data: Blob | ArrayBuffer): Promise<void> {
+  return (await useServer()) ? srv.putBlob(projectId, path, data) : local_putBlobFile(projectId, path, data)
+}
+export async function putBlobFilesBatch(projectId: string, files: Array<{ path: string; data: Blob | ArrayBuffer }>): Promise<void> {
+  if (!(await useServer())) return local_putBlobFilesBatch(projectId, files)
+  for (const f of files) await srv.putBlob(projectId, f.path, f.data)
+}
+export async function getFile(projectId: string, path: string): Promise<StorageFileRecord | undefined> {
+  return (await useServer()) ? srv.getFile(projectId, path) : local_getFile(projectId, path)
+}
+export async function listFiles(projectId: string, prefix?: string): Promise<StorageFileRecord[]> {
+  return (await useServer()) ? srv.listFiles(projectId, prefix) : local_listFiles(projectId, prefix)
+}
+export async function deleteFile(projectId: string, path: string): Promise<void> {
+  return (await useServer()) ? srv.deleteFile(projectId, path) : local_deleteFile(projectId, path)
+}
+
+/** Keeps a copy of an imported .tendies / .ca / .zip on the server (no-op when server storage is off). */
+export async function saveUserImport(file: File): Promise<void> {
+  if (await useServer()) await srv.saveUserImport(file)
 }

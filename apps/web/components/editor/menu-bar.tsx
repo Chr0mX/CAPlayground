@@ -45,7 +45,7 @@ type MenuBarProps = {
 
 export function MenuBar({ projectId, showLeft = true, showRight = true, toggleLeft, toggleRight, leftWidth, rightWidth, statesHeight, setLeftWidth, setRightWidth, setStatesHeight }: MenuBarProps) {
   const router = useRouter();
-  const { doc, undo, redo, setDoc, activeCA, setActiveCA, savingStatus, lastSavedAt, flushPersist } = useEditor();
+  const { doc, undo, redo, setDoc, activeCA, setActiveCA, savingStatus, lastSavedAt, flushPersist, saveError } = useEditor();
   const { toast } = useToast();
 
   const [renameOpen, setRenameOpen] = useState(false);
@@ -215,10 +215,12 @@ export function MenuBar({ projectId, showLeft = true, showRight = true, toggleLe
               <div
                 className="flex items-center gap-1.5"
                 aria-live="polite"
-                title={`${savingStatus === 'saving' ? 'Saving…' : savingStatus === 'saved' ? 'Saved' : 'Idle'}${lastSavedAt ? ` - Last saved ${new Date(lastSavedAt).toLocaleTimeString()}` : ''}`}
+                title={`${savingStatus === 'error' ? `Not saved: ${saveError?.message ?? ''}` : savingStatus === 'saving' ? 'Saving…' : savingStatus === 'saved' ? 'Saved' : 'Idle'}${lastSavedAt ? ` - Last saved ${new Date(lastSavedAt).toLocaleTimeString()}` : ''}`}
               >
                 <div
-                  className={`w-2 h-2 rounded-full ${savingStatus === 'saving'
+                  className={`w-2 h-2 rounded-full ${savingStatus === 'error'
+                      ? 'bg-red-500'
+                      : savingStatus === 'saving'
                       ? 'bg-amber-500 animate-pulse'
                       : savingStatus === 'saved'
                         ? 'bg-emerald-500'
@@ -226,14 +228,16 @@ export function MenuBar({ projectId, showLeft = true, showRight = true, toggleLe
                     }`}
                 />
                 <span
-                  className={`hidden sm:inline text-xs ${savingStatus === 'saving'
+                  className={`hidden sm:inline text-xs ${savingStatus === 'error'
+                    ? 'text-red-700 dark:text-red-400'
+                    : savingStatus === 'saving'
                       ? 'text-amber-700 dark:text-amber-400'
                       : savingStatus === 'saved'
                         ? 'text-emerald-700 dark:text-emerald-400'
                         : 'text-muted-foreground'
                     }`}
                 >
-                  {savingStatus === 'saving' ? 'Saving…' : savingStatus === 'saved' ? 'Saved' : 'Idle'}
+                  {savingStatus === 'error' ? 'Not saved' : savingStatus === 'saving' ? 'Saving…' : savingStatus === 'saved' ? 'Saved' : 'Idle'}
                 </span>
               </div>
             </div>

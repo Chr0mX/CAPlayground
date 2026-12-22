@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Menu, X, Sun, Moon, ArrowRight, User, LogOut, LayoutDashboard } from "lucide-react"
 import { useTheme } from "next-themes"
 import { getSupabaseBrowserClient } from "@/lib/supabase"
+import { AuthMenu } from "@/components/auth/auth-menu"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -21,6 +22,7 @@ export function Navigation() {
   const [scrolled, setScrolled] = useState(false)
   const { theme, setTheme } = useTheme()
   const [isSignedIn, setIsSignedIn] = useState(false)
+  const [cloudAccounts, setCloudAccounts] = useState(true)
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => {
@@ -37,6 +39,7 @@ export function Navigation() {
   useEffect(() => {
     setMounted(true)
     const supabase = getSupabaseBrowserClient()
+    setCloudAccounts(!(supabase as any)?._disabled)
 
     supabase.auth.getSession().then(({ data }) => {
       setIsSignedIn(!!data.session)
@@ -147,6 +150,7 @@ export function Navigation() {
 
             {/* Right actions */}
             <div className="hidden min-[1045px]:flex items-center gap-4 justify-self-end">
+              <AuthMenu />
               {isSignedIn ? (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
@@ -175,13 +179,13 @@ export function Navigation() {
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
-              ) : (
+              ) : cloudAccounts ? (
                 <Link href="/signin">
                   <Button variant="outline" className="font-semibold">
                     Sign In
                   </Button>
                 </Link>
-              )}
+              ) : null}
               <Link href="/projects">
                 <Button variant="default" className="bg-accent hover:bg-accent/90 text-accent-foreground font-semibold">
                   Projects <ArrowRight className="h-4 w-4 ml-2" />
@@ -256,6 +260,13 @@ export function Navigation() {
                 >
                   Contributors
                 </Link>
+                <Link
+                  href="/security"
+                  className="text-foreground hover:text-accent hover:bg-muted/50 transition-all duration-200 py-3 px-6 rounded-lg mx-2 text-4xl"
+                  onClick={() => setIsMenuOpen(false)}
+                >
+                  Security
+                </Link>
                 {/* bottom primary actions */}
                 <div className="px-2 pt-2 pb-3 my-2">
                   <div className="flex gap-3">
@@ -269,13 +280,13 @@ export function Navigation() {
                           Account
                         </Button>
                       </Link>
-                    ) : (
+                    ) : cloudAccounts ? (
                       <Link href="/signin" onClick={() => setIsMenuOpen(false)} className="flex-1">
                         <Button variant="outline" className="w-full text-lg h-10">
                           Sign In
                         </Button>
                       </Link>
-                    )}
+                    ) : null}
                     <Link href="/projects" onClick={() => setIsMenuOpen(false)} className="flex-1">
                       <Button
                         variant="default"

@@ -4,61 +4,93 @@
       <img src="apps/web/public/icon-dark.png" alt="CAPlayground Logo" width="100" />
     </td>
     <td align="left">
-      <h1>CAPlayground</span></h1>
-      <h3 style="margin-top: -10px;">Create beautiful animated wallpapers for iOS and iPadOS on any desktop computer.</h3>
+      <h1>CAPlayground</h1>
+      <h3 style="margin-top: -10px;">Create beautiful animated wallpapers for iOS and iPadOS on any desktop computer, on a server you run yourself.</h3>
     </td>
   </tr>
 </table>
 
 ## Overview
 
-CAPlayground is a web-based Core Animation editor for making stunning wallpapers for your iOS Devices. Check out the [roadmap](https://caplayground.vercel.app/roadmap) to see progress.
+CAPlayground is a web-based Core Animation editor for making animated wallpapers for iOS and iPadOS devices. This copy is set up for self-hosting: it adds its own accounts, passkeys, groups and download permissions, saves projects on the server, and ships offline documentation, so it works on a home or office network without any cloud service.
+
+It is based on the open-source [CAPlayground](https://github.com/CAPlayground/CAPlayground) project by its contributors; the editor and the `.tendies` / `.ca` import and export code come from there.
+
+### What you get
+
+- **The editor:** layers (shapes, text, images, video, gradients, particle emitters, replicators, liquid glass), states and animations, Gyro parallax, a timeline, and export to `.tendies` (Nugget / Pocket Poster) or a `.ca` bundle.
+- **Accounts:** username and password (scrypt) and passkeys, with several passkeys per person under your own labels. Sessions are server-side and revocable, there is a "signed-in devices" list, and disabling or deleting an account signs it out immediately.
+- **Administration:** Users, Groups and Auth Log pages for admins. Groups decide which wallpaper tags their members may download, enforced on the server. The Auth Log records sign-ins, failures and denied downloads with the real client IP.
+- **Server-side projects:** projects, imported files and accounts live in one data folder, the same from every device you sign in on. Projects that were stored in a browser are copied up once.
+- **Safe by default:** every page and API route needs a session, CSRF and brute-force protection are on, and reverse proxies are supported (trusted-proxy settings, WebAuthn origin settings).
+- **Offline documentation** at `/docs`, served by the app itself.
 
 ## Getting Started
 
 ### Prerequisites
 
-- Node.js 20+
-- Bun
+- Node.js 22.5 or newer (accounts are stored in a local SQLite file via `node:sqlite`)
+- npm (comes with Node). Bun also works for development, but `package-lock.json` is the lockfile the Windows launcher installs from.
 
-### Install
-Install project dependencies:
-```bash
-bun install
-```
+### Windows: one click
 
-### Development
-To start the dev server:
-```bash
-bun run dev
-```
+Double-click `Start-CAPlayground.bat`. It installs dependencies, builds when the code changed, starts the server on port 3000 and opens the browser.
 
-Open http://localhost:3000 in your browser.
-
-### Environment variables (optional for auth)
-
-Authentication is powered by Supabase. If you don't provide auth keys, the site still runs, but account features are disabled and protected routes will show a message.
-
-Create a `.env.local` in the project root with:
-
-```
-NEXT_PUBLIC_SUPABASE_URL=your_supabase_project_url
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
-# Only required for server-side account deletion API
-SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
-```
-
-When these are missing:
-
-- `app/signin/page.tsx` displays "Sign in disabled" and disables auth actions.
-- `app/forgot-password/page.tsx` and `app/reset-password/page.tsx` show a notice and disable actions.
-- `app/api/account/delete/route.ts` returns 501 with a clear message.
-
-### Build & Start
+### Any platform
 
 ```bash
-bun run build && bun run start
+cd apps/web
+npm ci
+npm run build && npm run start      # development: npm run dev
 ```
+
+Open http://localhost:3000. `npm run start` and `npm run dev` run `server.mjs`, which is needed for the localhost sign-in and for real client IPs in the Auth Log. `start:next` and `dev:next` run plain Next.js without it.
+
+### First start
+
+- If no admin exists yet, the server creates one named `admin` with a random password and prints it **once** in the terminal window. Keep that window visible on the first run.
+- Opened on the PC that runs the server (`http://localhost:3000`), you are signed in as the local admin without a password. Every other device, and any request through a reverse proxy, has to log in. Opening the server by its network address on the same PC also asks for a login.
+- Admins create further accounts on the **Users** page; there is no public sign-up. To choose the first admin's login yourself, set `INITIAL_ADMIN_USER` and `INITIAL_ADMIN_PASSWORD` in `caplayground.local.env`, or set `AUTH_STARTUP_ADMIN=false` to create the owner on the Get Started screen instead.
+- Lost the admin password? On the server machine run `npm run reset-admin` in `apps/web` (or `node scripts/reset-admin.mjs [username]`). It prints a new password and signs that account out everywhere.
+
+### Settings
+
+All settings live in `caplayground.env` in the repository root: safe defaults, committed to git, one `KEY=VALUE` per line, `#` for comments, Windows paths written as they are. Put secrets and per-PC overrides in `caplayground.local.env` (same format, git-ignored, wins over the first file). A real environment variable wins over both. Restart the server after editing.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `PORT` | `3000` | Port to listen on |
+| `CAPLAYGROUND_DIR` | `projects-data` | Data folder (see below); `browser` keeps projects in each browser |
+| `AUTH_STORAGE` | `auto` | `auto`, `local` (SQLite file) or `supabase` |
+| `AUTH_STARTUP_ADMIN` | `true` | Create `admin` with a random password on first start |
+| `AUTH_BYPASS_LOCALHOST` | `true` | Signed in automatically on the server PC |
+| `DOWNLOAD_TAG_MATCH` | `any` | One allowed tag is enough (`any`) or every tag must be allowed (`all`) |
+| `TRUST_PROXY`, `AUTH_ORIGIN`, `AUTH_RP_ID` | unset | Reverse proxy and passkey domain settings |
+
+The complete list, with explanations, the reverse-proxy example and a test checklist, is in [`apps/web/AUTH.md`](apps/web/AUTH.md) and `apps/web/.env.example`.
+
+### Where your data is
+
+```
+projects-data/            (git-ignored; set CAPLAYGROUND_DIR to move it)
+  auth.sqlite             accounts, passkeys, groups, auth log
+  projects/<id>/          your projects, shared by all accounts
+  imports/                read-only .tendies library; drop files in
+  user imports/           .tendies / .ca / .zip files imported in the editor
+```
+
+To back up, copy the folder while the server is stopped. Projects from older layouts (`projects.txt`, `projects-data/local`, per-account folders) are moved into `projects/` automatically on first use.
+
+### Optional: Supabase
+
+Instead of the local database you can store accounts in a Supabase project: set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY` in `caplayground.local.env` and apply the SQL files in `apps/web/supabase/migrations/`. Supabase also enables the original cloud features (cloud sign-in page, Google Drive sync, wallpaper submissions); without it those are hidden.
+
+### Troubleshooting
+
+- **"Local accounts need Node.js 22.5 or newer"**: update Node.js.
+- **No admin password in the terminal**: it is only printed when the first admin is created. Use `npm run reset-admin`.
+- **Projects missing**: check the `Data folder:` line the launcher prints. Projects kept in browser storage belong to the exact address you used (`localhost`, `127.0.0.1` and the network address each have their own).
+- **Login works but you are sent back to the start page**: behind a proxy, set `TRUST_PROXY` and `AUTH_ORIGIN`; the server terminal explains any rejected request.
 
 ## Contributing
 
@@ -68,8 +100,4 @@ Read [CONTRIBUTING.md](.github/CONTRIBUTING.md)
 
 [Creative Commons License](LICENSE)
 
-**Note:** The Creative Commons License applies to the source code. Use of the hosted service at caplayground.vercel.app is subject to our [Terms of Service](https://caplayground.vercel.app/tos), which includes attribution requirements for shared content.
-
-## Star History
-
-[![Star History Chart](https://api.star-history.com/svg?repos=caplayground/caplayground&type=Date)](https://www.star-history.com/#caplayground/caplayground&Date)
+**Note:** The Creative Commons License applies to the source code. The original CAPlayground project's hosted service has its own Terms of Service, which cover that service and not a copy you host yourself.
