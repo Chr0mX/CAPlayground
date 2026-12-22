@@ -335,3 +335,8 @@ export async function listFiles(projectId: string, prefix?: string): Promise<Sto
 export async function deleteFile(projectId: string, path: string): Promise<void> {
   return (await useServer()) ? srv.deleteFile(projectId, path) : local_deleteFile(projectId, path)
 }
+
+/** Keeps a copy of an imported .tendies / .ca / .zip on the server (no-op when server storage is off). */
+export async function saveUserImport(file: File): Promise<void> {
+  if (await useServer()) await srv.saveUserImport(file)
+}

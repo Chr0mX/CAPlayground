@@ -1,17 +1,17 @@
 import { createReadStream, createWriteStream } from "node:fs"
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
+import { cp, mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { randomBytes } from "node:crypto"
 import { Readable } from "node:stream"
 import { AuthError } from "@/lib/auth/db"
-import { primaryAdminId } from "@/lib/auth/users"
 
 /**
- * Per-user project storage on disk. Layout (same shape the browser OPFS backend uses):
- *   <PROJECTS_DIR>/<user>/<projectId>/meta.json
- *   <PROJECTS_DIR>/<user>/<projectId>/<relative file path>
- * <user> is the account id, or "local" for the localhost-bypass admin.
- * Disabled unless PROJECTS_DIR is set (so serverless deployments keep browser storage).
+ * Server-side storage on disk, laid out as one tidy root (default D:\\caplayground on Windows):
+ *   <root>/projects/<projectId>/meta.json + files     all accounts share these projects
+ *   <root>/imports/                                   read-only library of .tendies files
+ *   <root>/user imports/                              .tendies / .ca / .zip files users imported
+ * Root = CAPLAYGROUND_DIR; PROJECTS_DIR overrides only the projects folder. Neither set = disabled
+ * (so serverless deployments keep browser storage).
  */
 
 export interface ProjectMeta {
@@ -29,9 +29,24 @@ const ID_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/
 const USER_RE = /^[A-Za-z0-9_-]{1,64}$/
 const MAX_SEGMENT = 200
 
+function clean(v: string | undefined): string {
+  return (v || "").trim().replace(/^"(.*)"$/, "$1")
+}
+
+/** The projects folder, or null when server storage is disabled. */
 export function storeRoot(): string | null {
-  const r = (process.env.PROJECTS_DIR || "").trim()
-  return r ? path.resolve(r) : null
+  const p = clean(process.env.PROJECTS_DIR)
+  if (p) return path.resolve(p)
+  const r = clean(process.env.CAPLAYGROUND_DIR)
+  return r ? path.join(path.resolve(r), "projects") : null
+}
+
+/** The top-level data folder that also holds imports/ and user imports/. */
+export function dataRoot(): string | null {
+  const r = clean(process.env.CAPLAYGROUND_DIR)
+  if (r) return path.resolve(r)
+  const p = storeRoot()
+  return p ? path.dirname(p) : null
 }
 
 export function maxFileBytes(): number {
@@ -39,16 +54,10 @@ export function maxFileBytes(): number {
   return (Number.isFinite(mb) && mb > 0 ? mb : 256) * 1024 * 1024
 }
 
-/**
- * Whose folder a request uses: the account id, except the localhost-bypass admin, who works in the
- * primary admin account's folder (so "me at the PC" and "me signed in from my phone" see the same
- * projects), or in "local" while no admin account exists.
- */
-export async function ownerKey(auth: { user: { id: string }; bypass: boolean }): Promise<string> {
-  if (!auth.bypass) return auth.user.id
-  const key = (await primaryAdminId()) ?? "local"
-  await adoptLegacyProjects(key)
-  return key
+/** Projects are shared by every signed-in account; this also triggers the one-time legacy migration. */
+export async function ownerKey(_auth: { user: { id: string }; bypass: boolean }): Promise<string> {
+  await ensureMigrated()
+  return "shared"
 }
 
 function requireRoot(): string {
@@ -74,9 +83,9 @@ export function safeRelPath(rel: string): string {
   return segs.join("/")
 }
 
-function userDir(userKey: string): string {
-  if (!USER_RE.test(userKey)) throw new AuthError(400, "Invalid user.")
-  return path.join(requireRoot(), userKey)
+// All accounts share one projects folder; the key is kept in the signatures for a future per-account mode.
+function userDir(_userKey: string): string {
+  return requireRoot()
 }
 
 function projectDir(userKey: string, id: string): string {
@@ -95,53 +104,89 @@ async function atomicWriteText(file: string, text: string) {
   await rename(tmp, file)
 }
 
-/**
- * Adopts projects that predate per-account folders into `target` (the localhost admin's folder):
- *  - the older single-user layout, <root>/<projectId>/meta.json (as the fix/import-arbitrary-ca-bundles
- *    branch writes it), and
- *  - <root>/local/<projectId> when `target` is a real account.
- * Folders are moved (renamed, never copied or deleted) and an existing project of the same id is left alone.
- * Runs once per target per process.
- */
-const adoptedFor = new Set<string>()
-async function adoptLegacyProjects(target: string) {
-  if (adoptedFor.has(target)) return
-  adoptedFor.add(target)
-  const root = requireRoot()
-  const jobs: { from: string; id: string }[] = []
+async function hasMeta(dir: string): Promise<boolean> {
+  try {
+    return (await stat(path.join(dir, "meta.json"))).isFile()
+  } catch {
+    return false
+  }
+}
+
+async function moveDir(from: string, to: string) {
+  try {
+    await rename(from, to)
+  } catch (e: any) {
+    if (e?.code !== "EXDEV") throw e
+    await cp(from, to, { recursive: true, errorOnExist: true })
+    await rm(from, { recursive: true, force: true })
+  }
+}
+
+/** Project folders directly in `dir` (<dir>/<id>/meta.json) or one level down (<dir>/<account>/<id>/meta.json). */
+async function findProjectDirs(dir: string): Promise<{ id: string; from: string }[]> {
+  const out: { id: string; from: string }[] = []
   let names: string[] = []
   try {
-    names = await readdir(root)
+    names = await readdir(dir)
   } catch {
-    return
+    return out
   }
   for (const n of names) {
-    if (!ID_RE.test(n) || n === "local" || n === target) continue
-    try {
-      await stat(path.join(root, n, "meta.json"))
-      jobs.push({ from: path.join(root, n), id: n })
-    } catch {}
-  }
-  if (target !== "local") {
-    try {
-      for (const n of await readdir(path.join(root, "local"))) {
-        if (ID_RE.test(n)) jobs.push({ from: path.join(root, "local", n), id: n })
-      }
-    } catch {}
-  }
-  let moved = 0
-  for (const j of jobs) {
-    const dest = path.join(root, target, j.id)
-    try {
-      await mkdir(path.join(root, target), { recursive: true })
-      try { await stat(dest); continue } catch {}
-      await rename(j.from, dest)
-      moved++
-    } catch (e) {
-      console.error(`[store] could not adopt project "${j.id}":`, (e as Error).message)
+    if (n.startsWith(".") || !ID_RE.test(n)) continue
+    const full = path.join(dir, n)
+    if (await hasMeta(full)) {
+      out.push({ id: n, from: full })
+      continue
     }
+    let kids: string[] = []
+    try {
+      kids = await readdir(full)
+    } catch {
+      continue
+    }
+    for (const k of kids) if (!k.startsWith(".") && ID_RE.test(k) && (await hasMeta(path.join(full, k)))) out.push({ id: k, from: path.join(full, k) })
   }
-  if (moved) console.log(`[store] moved ${moved} existing project(s) into ${path.join(root, target)}`)
+  return out
+}
+
+const gm = globalThis as unknown as { __capMigration?: Promise<void> }
+
+/**
+ * One-time (per process) move of older project folders into <root>/projects/<id>. Sources: every folder in
+ * CAP_LEGACY_PROJECTS_DIRS (the launcher passes projects.txt and ./projects-data), plus account sub-folders
+ * (<projects>/<account>/<id>) left by the per-account layout. Folders are moved, never copied and kept;
+ * an id that already exists in the target is left where it is.
+ */
+export function ensureMigrated(): Promise<void> {
+  return (gm.__capMigration ??= (async () => {
+    const target = storeRoot()
+    if (!target) return
+    await mkdir(target, { recursive: true })
+    const sources = (process.env.CAP_LEGACY_PROJECTS_DIRS || "").split(path.delimiter).map(clean).filter(Boolean).map((d) => path.resolve(d))
+    sources.push(target)
+    let moved = 0
+    for (const src of [...new Set(sources)]) {
+      for (const p of await findProjectDirs(src)) {
+        const dest = path.join(target, p.id)
+        if (path.resolve(p.from) === dest) continue
+        try {
+          await stat(dest)
+          console.log(`[store] project ${p.id} already exists in ${target}; left ${p.from} where it is`)
+          continue
+        } catch {}
+        try {
+          await moveDir(p.from, dest)
+          moved++
+          // Drop the now-empty account folder (rmdir fails, harmlessly, if anything is left in it).
+          const parent = path.dirname(p.from)
+          if (path.resolve(path.dirname(parent)) === src) await rmdir(parent).catch(() => {})
+        } catch (e) {
+          console.error(`[store] could not move project ${p.id} from ${p.from}:`, (e as Error).message)
+        }
+      }
+    }
+    if (moved) console.log(`[store] moved ${moved} existing project(s) into ${target}`)
+  })())
 }
 
 export async function listProjects(userKey: string): Promise<ProjectMeta[]> {

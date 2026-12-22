@@ -62,11 +62,20 @@ Because the proxy adds forwarding headers, requests through it never get the loc
 6. Users page: create a user, Groups page: create a group with tag `source:website`, add the user.
 7. Restricted download: as a user whose groups lack the tag, `GET /api/wallpapers/file?id=<id>` returns 403 and a `download_denied` row appears.
 
-## Server-side project storage
-Set `PROJECTS_DIR` (the Windows launcher takes it from `projects.txt` in the repo root, created on first run; the word `browser` there turns it off) and projects live on the server in
-`<PROJECTS_DIR>/<account id>/<project id>/` (`meta.json` plus the project's files), one folder per account; the localhost-bypass
-admin uses `local/`. Accounts cannot see each other's projects. Paths are validated (no `..`, absolute or backslash paths), writes
-are atomic (temp file + rename) and each file is capped by `PROJECT_MAX_FILE_MB` (default 256). A folder written by the older single-user layout (`<root>/<projectId>/meta.json`) is adopted by the localhost admin: those
-project folders are moved into `<root>/local/`. The first time a browser loads the
-projects list it copies its existing browser projects to the server (the local copy is kept). API: `/api/store/*`.
-Unset `PROJECTS_DIR` to go back to browser storage.
+## Server-side storage (projects, imports, user imports)
+Set `CAPLAYGROUND_DIR` (the Windows launcher reads it from `caplayground.txt` in the repo root, created on first run, default
+`D:\caplayground`; the word `browser` turns server storage off) and the server keeps one tidy folder:
+
+```
+D:\caplayground
+  projects\<project id>\        meta.json + the project's files, shared by every signed-in account
+  imports\                      read-only .tendies library: drop files here (API: /api/store/imports, no UI yet)
+  user imports\                 .tendies / .ca / .zip files imported in the editor (saved automatically)
+```
+`PROJECTS_DIR` overrides only the projects folder. Paths are validated (no `..`, absolute or backslash paths), writes are atomic and
+each file is capped by `PROJECT_MAX_FILE_MB` (default 256). Projects are not separated per account: any signed-in user can open any project.
+
+One-time migration at first use: project folders found in the older locations (`projects.txt`, `projects-data/`, passed by the launcher
+as `CAP_LEGACY_PROJECTS_DIRS`, plus account sub-folders such as `<projects>/<account>/<id>`) are **moved** into `projects\<id>`;
+an id that already exists is left alone. The first time a browser loads the projects list it also copies its own browser-storage
+projects to the server (the local copy is kept). Unset both variables to go back to browser storage.

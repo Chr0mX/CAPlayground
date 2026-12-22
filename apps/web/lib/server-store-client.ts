@@ -83,3 +83,10 @@ export async function listFilePaths(projectId: string): Promise<string[]> {
 export async function deleteFile(projectId: string, path: string): Promise<void> {
   await call(`${P(projectId)}/file?path=${enc(path)}`, { method: "DELETE" })
 }
+
+/** Best-effort copy of a file the user imported into <root>/user imports (failures never block the import). */
+export async function saveUserImport(file: File): Promise<void> {
+  try {
+    await call(`/api/store/user-imports?name=${enc(file.name)}`, { method: "PUT", body: file })
+  } catch {}
+}

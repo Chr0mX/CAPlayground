@@ -41,7 +41,7 @@ type TendiesBundle = {
   background?: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any };
   wallpaper?: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any };
 };
-import { ensureUniqueProjectName, createProject, updateProject, deleteProject, getProject, listFiles, listProjects, putBlobFile, putTextFile, isUsingOPFS } from "@/lib/storage";
+import { ensureUniqueProjectName, createProject, updateProject, deleteProject, getProject, listFiles, listProjects, putBlobFile, putTextFile, isUsingOPFS, saveUserImport } from "@/lib/storage";
 import { blendModes } from "@/lib/blending";
 import {
   Select,
@@ -1331,6 +1331,7 @@ function ProjectsContent() {
     try {
       const file = e.target.files?.[0];
       if (!file) return;
+      void saveUserImport(file); // copy to <root>/user imports when server storage is on
       const isZip = /zip$/i.test(file.type) || /\.zip$/i.test(file.name);
       let dual: DualCABundle | null = null;
       let bundle: any = null;
@@ -1479,6 +1480,7 @@ function ProjectsContent() {
     try {
       const file = e.target.files?.[0];
       if (!file) return;
+      void saveUserImport(file); // copy to <root>/user imports when server storage is on
       
       const { unpackTendies } = await import('@/lib/ca/ca-file');
       const tendies = await unpackTendies(file);
