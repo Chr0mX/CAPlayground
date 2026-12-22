@@ -9,7 +9,17 @@
 // client is always overwritten.
 import { createServer } from "node:http"
 import { randomBytes } from "node:crypto"
+import { createRequire } from "node:module"
+import { existsSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import next from "next"
+
+// Settings file (caplayground.env in the repo root): real environment variables win over it.
+const loader = fileURLToPath(new URL("../../scripts/load-config.cjs", import.meta.url))
+if (existsSync(loader)) {
+  const r = createRequire(import.meta.url)(loader).loadConfig()
+  if (r.found) console.log(`> settings: ${r.file}${r.applied.length ? ` (${r.applied.length} applied)` : ""}`)
+}
 
 const dev = process.argv.includes("--dev") || process.env.NODE_ENV === "development"
 const hostname = process.env.HOST || "0.0.0.0"

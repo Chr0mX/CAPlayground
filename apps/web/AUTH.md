@@ -1,18 +1,26 @@
 # Local authentication, groups and download permissions
 
 Everything except `/welcome`, `/tos`, `/privacy`, static assets and the public auth endpoints requires a session.
-Storage is the Supabase project from `.env` (service-role key, server only). The auth tables have RLS enabled with no
-policies, so the public anon key cannot read them.
+Accounts are stored in a **local SQLite file** (`auth.sqlite` in the data folder; needs Node 22.5+) with nothing to set up. To use
+**Supabase** instead, set `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` and apply
+`supabase/migrations/20261221000000_local_auth.sql` (its tables have RLS on with no policies, so the anon key cannot read them).
+`AUTH_STORAGE=local|supabase|auto` forces a choice. The same code runs on both; the local mode answers supabase-js's requests
+from SQLite (`lib/auth/local-db.ts`).
+
+## Settings file
+All settings can live in one file, `caplayground.env` in the repo root (the launcher creates it from `caplayground.env.example` on
+first run; it is not committed). One `KEY=VALUE` per line, `#` for comments, Windows paths exactly as written, restart to apply.
+Real environment variables win over the file. Changing a `NEXT_PUBLIC_*` value makes the launcher rebuild.
 
 ## Setup
-1. Apply `supabase/migrations/20261221000000_local_auth.sql` (additive, idempotent).
-2. Set `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`; copy the auth block from `.env.example` as needed.
+1. Nothing is required for local accounts. For Supabase, apply the migration and set the variables above.
+2. Start it (below). Edit `caplayground.env` for anything else; `apps/web/.env.example` lists every option.
 3. `bun install && bun run build && bun run start` (dev: `bun run dev`). Both use `server.mjs`, which records the real
    socket peer (Next fills `X-Forwarded-*` itself, so the bypass cannot be decided from headers alone).
    `start:next` / `dev:next` skip it: no localhost bypass and client IPs log as `unknown` unless `TRUST_PROXY` applies.
 3b. Windows: double-click `Start-CAPlayground.bat` (repo root). It runs `scripts/windows/run-from-source.js`: `npm ci` when
-   `package-lock.json` changed, a rebuild when the commit changed, then `server.mjs` on `0.0.0.0:3000`. Put the Supabase keys and any
-   auth variables in `apps/web/.env.local` first. Opened from that PC you are the local admin; other devices must sign in.
+   `package-lock.json` changed, a rebuild when the commit changed, then `server.mjs` on `0.0.0.0:3000`. Put any
+   settings in `caplayground.env` first. Opened from that PC you are the local admin; other devices must sign in.
 4. On start, if no admin exists the server creates one named `admin` with a random password and prints it once in the terminal
    (it is stored only as a hash). Use `INITIAL_ADMIN_USER` / `INITIAL_ADMIN_PASSWORD` to choose your own instead, or
    `AUTH_STARTUP_ADMIN=false` to create the owner on the "Get Started" screen. Lost the password? Open the app from the server PC

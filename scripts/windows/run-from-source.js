@@ -10,6 +10,14 @@ const os = require('os');
 const path = require('path');
 
 const repo = path.resolve(__dirname, '..', '..');
+
+// Settings file: caplayground.env in the repo root (created from caplayground.env.example on first run).
+// Real environment variables win over it. Loaded before anything reads PORT or the build runs.
+const cfgFile = path.join(repo, 'caplayground.env');
+if (!fs.existsSync(cfgFile)) {
+  try { fs.copyFileSync(path.join(repo, 'caplayground.env.example'), cfgFile); console.log('Created caplayground.env (your settings file).'); } catch {}
+}
+const cfg = require('./../load-config.cjs').loadConfig(cfgFile);
 const web = path.join(repo, 'apps', 'web');
 const PORT = Number(process.env.PORT || 3000);
 const isWin = process.platform === 'win32';
@@ -45,7 +53,9 @@ if (readStamp(lockStamp) !== lockHash) {
 }
 
 // 2. Build when the commit changed (uncommitted edits: delete apps\web\.next to force a rebuild)
-const commit = gitCommit();
+// NEXT_PUBLIC_* values are compiled into the browser bundle, so changing them in caplayground.env needs a rebuild.
+const pubHash = crypto.createHash('sha1').update(Object.keys(process.env).filter((k) => k.startsWith('NEXT_PUBLIC_')).sort().map((k) => k + '=' + process.env[k]).join('\n')).digest('hex').slice(0, 8);
+const commit = gitCommit() + ':' + pubHash;
 const buildStamp = path.join(web, '.next', '.cap-build-commit');
 if (readStamp(buildStamp) !== commit || !fs.existsSync(path.join(web, '.next', 'BUILD_ID'))) {
   console.log(`Building ${commit.slice(0, 7)}... (first run after a pull takes a minute or two)`);
@@ -55,7 +65,7 @@ if (readStamp(buildStamp) !== commit || !fs.existsSync(path.join(web, '.next', '
   fs.writeFileSync(buildStamp, commit);
 }
 
-const env = { ...process.env, PORT: String(PORT), HOST: '0.0.0.0' };
+const env = { ...process.env, PORT: String(PORT), HOST: process.env.HOST || '0.0.0.0' };
 // Data root for server-side storage, one tidy folder:
 //   <root>\projects\<project id>   projects, shared by every account
 //   <root>\imports                   .tendies library (read-only; drop files here)
@@ -63,15 +73,13 @@ const env = { ...process.env, PORT: String(PORT), HOST: '0.0.0.0' };
 // Root = CAPLAYGROUND_DIR, else the first line of caplayground.txt (repo root, not committed, created on first run
 // with <repo>\projects-data; delete the file to reset it to that default;
 // the word "browser" there keeps projects in browser storage instead).
-const rootFile = path.join(repo, 'caplayground.txt');
+const rootFile = path.join(repo, 'caplayground.txt'); // older way of setting the folder; still honoured
 if (!env.CAPLAYGROUND_DIR && !env.PROJECTS_DIR) {
-  if (!fs.existsSync(rootFile)) {
-    const def = path.join(repo, 'projects-data');
-    fs.writeFileSync(rootFile, '# Folder where CAPlayground keeps its data (projects, imports, user imports).\r\n# One path per line; lines starting with # are ignored. Write browser to keep projects in browser storage.\r\n' + def + '\r\n');
-  }
   const rootLine = readStamp(rootFile).split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.startsWith('#'));
-  if (rootLine && rootLine.toLowerCase() !== 'browser') env.CAPLAYGROUND_DIR = rootLine.replace(/^"(.*)"$/, '$1');
+  env.CAPLAYGROUND_DIR = rootLine ? rootLine.replace(/^"(.*)"$/, '$1') : path.join(repo, 'projects-data');
 }
+const browserOnly = String(env.CAPLAYGROUND_DIR || '').toLowerCase() === 'browser';
+if (browserOnly) delete env.CAPLAYGROUND_DIR;
 // Older locations whose projects are moved into <root>\projects once: projects.txt (older launcher) and ./projects-data.
 const legacy = [];
 try {
@@ -83,6 +91,8 @@ legacy.push(path.join(repo, 'projects-data'));
 if (isWin) legacy.push('D:\\caplayground\\projects');
 if (legacy.length) env.CAP_LEGACY_PROJECTS_DIRS = legacy.join(path.delimiter);
 const dataRoot = env.CAPLAYGROUND_DIR || (env.PROJECTS_DIR ? path.dirname(env.PROJECTS_DIR) : '');
+// Accounts (local database) always need a folder, even when projects stay in the browser.
+if (!env.AUTH_DB_PATH) env.AUTH_DB_PATH = path.join(dataRoot || path.join(repo, 'projects-data'), 'auth.sqlite');
 if (dataRoot) {
   for (const d of ['projects', 'imports', 'user imports']) { try { fs.mkdirSync(path.join(dataRoot, d), { recursive: true }); } catch {} }
 }
@@ -114,6 +124,8 @@ const child = spawn(process.execPath, [path.join(web, 'server.mjs')], { cwd: web
 const lan = Object.values(os.networkInterfaces()).flat().filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a.address);
 console.log(`\nCAPlayground on this PC:  http://127.0.0.1:${PORT}`);
 for (const ip of lan) console.log(`On your network:          http://${ip}:${PORT}`);
+console.log(`Settings file:            ${cfgFile}`);
+console.log(`Accounts:                 ${(env.NEXT_PUBLIC_SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY && env.AUTH_STORAGE !== 'local') ? 'Supabase' : 'local database (' + env.AUTH_DB_PATH + ')'}`);
 console.log(`Data folder:              ${dataRoot ? dataRoot + '  (projects, imports, user imports)' : 'off (projects stay in each browser)'}`);
 console.log('Opened from this PC (127.0.0.1) you are the local admin without signing in; every other device must sign in.');
 console.log('First run on a new database: use "Get Started" to create the admin. Close this window or press Ctrl+C to stop.\n');

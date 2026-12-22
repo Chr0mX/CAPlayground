@@ -22,6 +22,7 @@ export function Navigation() {
   const [scrolled, setScrolled] = useState(false)
   const { theme, setTheme } = useTheme()
   const [isSignedIn, setIsSignedIn] = useState(false)
+  const [cloudAccounts, setCloudAccounts] = useState(true)
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => {
@@ -38,6 +39,7 @@ export function Navigation() {
   useEffect(() => {
     setMounted(true)
     const supabase = getSupabaseBrowserClient()
+    setCloudAccounts(!(supabase as any)?._disabled)
 
     supabase.auth.getSession().then(({ data }) => {
       setIsSignedIn(!!data.session)
@@ -177,13 +179,13 @@ export function Navigation() {
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
-              ) : (
+              ) : cloudAccounts ? (
                 <Link href="/signin">
                   <Button variant="outline" className="font-semibold">
                     Sign In
                   </Button>
                 </Link>
-              )}
+              ) : null}
               <Link href="/projects">
                 <Button variant="default" className="bg-accent hover:bg-accent/90 text-accent-foreground font-semibold">
                   Projects <ArrowRight className="h-4 w-4 ml-2" />
@@ -278,13 +280,13 @@ export function Navigation() {
                           Account
                         </Button>
                       </Link>
-                    ) : (
+                    ) : cloudAccounts ? (
                       <Link href="/signin" onClick={() => setIsMenuOpen(false)} className="flex-1">
                         <Button variant="outline" className="w-full text-lg h-10">
                           Sign In
                         </Button>
                       </Link>
-                    )}
+                    ) : null}
                     <Link href="/projects" onClick={() => setIsMenuOpen(false)} className="flex-1">
                       <Button
                         variant="default"

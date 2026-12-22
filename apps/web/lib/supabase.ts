@@ -1,3 +1,4 @@
+import { runtimeEnv } from "./runtime-env"
 import { createClient, type SupabaseClient } from "@supabase/supabase-js"
 
 let browserClient: SupabaseClient | undefined
@@ -43,8 +44,8 @@ export function getSupabaseBrowserClient(): SupabaseClient {
 
 let adminClient: SupabaseClient | undefined
 export function getSupabaseAdminClient(): SupabaseClient {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const service = process.env.SUPABASE_SERVICE_ROLE_KEY
+  const url = runtimeEnv("NEXT_PUBLIC_SUPABASE_URL")
+  const service = runtimeEnv("SUPABASE_SERVICE_ROLE_KEY")
   if (!url || !service) throw new Error("Account admin features disabled. Missing NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY.")
   if (!adminClient) {
     adminClient = createClient(url, service, { auth: { persistSession: false } })
