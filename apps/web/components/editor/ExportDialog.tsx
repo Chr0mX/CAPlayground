@@ -360,6 +360,7 @@ export function ExportDialog() {
       <Button
         variant="secondary"
         disabled={!doc}
+        data-tour-id="export-button"
         onClick={() => {
           setExportView("select");
           setExportOpen(true);

@@ -12,6 +12,7 @@ import { PasskeyManager } from "./passkey-manager"
 
 interface Status {
   storageConfigured: boolean
+  reason?: string
   needsSetup: boolean
   setupTokenRequired: boolean
   passwordMinLength: number
@@ -44,7 +45,20 @@ function Step({ n, icon: Icon, title, children }: { n: number; icon: typeof User
 }
 
 /** Entry dialog of the signed-out page. Get Started and Log In open different things; public self-signup does not exist. */
-export function AuthDialog({ open, onOpenChange, initialView }: { open: boolean; onOpenChange: (o: boolean) => void; initialView: "signin" | "getStarted" }) {
+export function AuthDialog({
+  open,
+  onOpenChange,
+  initialView,
+  onSignedIn,
+  notice,
+}: {
+  open: boolean
+  onOpenChange: (o: boolean) => void
+  initialView: "signin" | "getStarted"
+  /** Re-login mode: stay on the page (an editor with unsaved work) instead of going to "/". */
+  onSignedIn?: () => void
+  notice?: string
+}) {
   const [status, setStatus] = useState<Status | null>(null)
   const [view, setView] = useState<View>("signin")
   const [username, setUsername] = useState("")
@@ -54,6 +68,7 @@ export function AuthDialog({ open, onOpenChange, initialView }: { open: boolean;
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [passkeys, setPasskeys] = useState(true)
+  const finish = () => (onSignedIn ? onSignedIn() : goToApp())
 
   useEffect(() => {
     setPasskeys(browserSupportsWebAuthn())
@@ -82,8 +97,10 @@ export function AuthDialog({ open, onOpenChange, initialView }: { open: boolean;
     setBusy(true)
     setError("")
     try {
-      await api("/api/auth/login", { method: "POST", body: { username, password } })
-      goToApp()
+      const res = await api<{ csrfToken?: string }>("/api/auth/login", { method: "POST", body: { username, password } })
+      resetCsrf(res.csrfToken ?? null)
+      setBusy(false)
+      finish()
     } catch (err) {
       setError((err as Error).message)
       setBusy(false)
@@ -96,8 +113,10 @@ export function AuthDialog({ open, onOpenChange, initialView }: { open: boolean;
     try {
       const { options, challengeId } = await api<{ options: any; challengeId: string }>("/api/auth/passkey/login/options", { method: "POST", body: {} })
       const response = await startAuthentication({ optionsJSON: options })
-      await api("/api/auth/passkey/login/verify", { method: "POST", body: { challengeId, response } })
-      goToApp()
+      const res = await api<{ csrfToken?: string }>("/api/auth/passkey/login/verify", { method: "POST", body: { challengeId, response } })
+      resetCsrf(res.csrfToken ?? null)
+      setBusy(false)
+      finish()
     } catch (err) {
       const e = err as Error
       setError(e.name === "NotAllowedError" ? "Passkey sign-in was cancelled or timed out." : e.message)
@@ -143,9 +162,11 @@ export function AuthDialog({ open, onOpenChange, initialView }: { open: boolean;
 
         {status && !ready && (
           <p className="text-sm text-red-500">
-            Account storage is not available on this server. Check the terminal window for the reason, or the Settings section of the documentation.
+            {status.reason || "Account storage is not available on this server."} Check the server terminal window, or the Settings section of the documentation.
           </p>
         )}
+
+        {notice && view === "signin" && <p className="rounded-md border border-border bg-muted/50 p-3 text-sm text-muted-foreground">{notice}</p>}
 
         {/* ---- Log In ---- */}
         {view === "signin" && ready && needsSetup && (
@@ -189,6 +210,7 @@ export function AuthDialog({ open, onOpenChange, initialView }: { open: boolean;
                 </Button>
               </>
             )}
+            <p className="text-center text-xs text-muted-foreground">Forgot your password? Accounts have no email, so ask an administrator to reset it on the Users page.</p>
             <p className="text-center text-sm text-muted-foreground">
               No account yet?{" "}
               <button type="button" className="text-accent hover:underline font-medium" onClick={() => show("onboarding")}>

@@ -171,9 +171,35 @@ export function getPublicBase(headers: Headers): string {
 }
 
 export function isSecureRequest(headers: Headers): boolean {
-  if (getRequestOrigin(headers).proto === "https") return true
+  const o = getRequestOrigin(headers)
+  if (o.proto === "https") return true
+  // AUTH_ORIGIN says the public address is https, so a request that arrives on that very host (e.g. through a
+  // TLS-terminating proxy that was not declared in TRUST_PROXY) still gets a Secure cookie. A request on any
+  // other host, such as http://192.168.x.x on the LAN, does not: a Secure cookie would be dropped there and the
+  // login would silently fail.
   const cfg = getAuthConfig()
-  return cfg.origins.length > 0 && cfg.origins.every((o) => o.startsWith("https://"))
+  if (cfg.origins.length === 0 || !cfg.origins.every((x) => x.startsWith("https://"))) return false
+  return cfg.origins.some((x) => {
+    try {
+      return new URL(x).host.toLowerCase() === o.host.toLowerCase()
+    } catch {
+      return false
+    }
+  })
+}
+
+/** Human-readable reason a same-origin check failed, for the server terminal (never sent to the browser). */
+export function explainOriginMismatch(method: string, pathname: string, headers: Headers): string {
+  const seen = headers.get("origin") || headers.get("referer") || (headers.get("sec-fetch-site") ? `sec-fetch-site=${headers.get("sec-fetch-site")}` : "(no Origin header)")
+  const allowed = getAllowedOrigins(headers)
+  const peer = readPeer(headers)
+  let hint = ""
+  if (peer.sawForwardingHeaders && !peerIsTrustedProxy(peer)) {
+    hint = " The request came through a proxy that is not trusted: set TRUST_PROXY to the proxy's address (e.g. TRUST_PROXY=127.0.0.1) and make it forward Host / X-Forwarded-Proto / X-Forwarded-Host."
+  } else if (/^https?:\/\//.test(seen)) {
+    hint = ` If ${new URL(seen).origin} is this server's real address, set AUTH_ORIGIN=${new URL(seen).origin} in caplayground.env.`
+  }
+  return `[auth] Rejected ${method} ${pathname}: browser origin ${seen} is not one of [${allowed.join(", ")}].${hint}`
 }
 
 /** WebAuthn relying-party settings, derived from env or, failing that, the request host. */

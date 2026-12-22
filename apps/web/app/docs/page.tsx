@@ -70,7 +70,8 @@ export default function DocsPage() {
               <li><strong>Creating accounts.</strong> There is no public sign-up. An admin creates accounts on the <Link href="/admin/users">Users</Link> page.</li>
               <li><strong>Passkeys.</strong> Under <Link href="/security">Account &amp; Security</Link> you can add several passkeys with your own names (for example &ldquo;MacBook Touch ID&rdquo;) and remove them again. Then use <em>Sign in with Passkey</em> on the log-in screen.</li>
               <li><strong>On the server PC.</strong> Opened from the PC that runs the server (<code>localhost</code>), you are the local admin without signing in. This never applies to requests that come through a reverse proxy.</li>
-              <li><strong>Lost admin password.</strong> Open the app on the server PC and reset it on the <Link href="/admin/users">Users</Link> page.</li>
+              <li><strong>Signed-in devices.</strong> <Link href="/security">Account &amp; Security</Link> lists every device you are signed in on and can sign any of them out. Sessions stay alive while you use them and end after 30 days at most.</li>
+              <li><strong>Lost admin password.</strong> On the server machine run <code>npm run reset-admin</code> in <code>apps/web</code> (it prints a new password), or open the app on the server PC and reset it on the <Link href="/admin/users">Users</Link> page.</li>
             </ul>
           </Section>
 

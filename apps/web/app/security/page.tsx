@@ -9,6 +9,94 @@ import { Label } from "@/components/ui/label"
 import { PageShell } from "@/components/auth/page-shell"
 import { PasskeyManager } from "@/components/auth/passkey-manager"
 import { api, signOut, useMe } from "@/lib/auth-client"
+import { describeAgent } from "@/lib/user-agent"
+
+interface SessionRow {
+  id: string
+  created_at: string
+  last_seen_at: string
+  ip: string | null
+  user_agent: string | null
+  current: boolean
+}
+
+function SessionsCard() {
+  const [rows, setRows] = useState<SessionRow[] | null>(null)
+  const [error, setError] = useState("")
+  const [note, setNote] = useState("")
+
+  const load = async () => {
+    try {
+      setRows((await api<{ sessions: SessionRow[] }>("/api/auth/sessions")).sessions)
+      setError("")
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+  useEffect(() => {
+    void load()
+  }, [])
+
+  const revoke = async (id: string) => {
+    setNote("")
+    try {
+      await api(`/api/auth/sessions/${id}`, { method: "DELETE" })
+      setNote("Signed out that device.")
+      await load()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+  const revokeOthers = async () => {
+    setNote("")
+    try {
+      await api("/api/auth/sessions", { method: "DELETE" })
+      setNote("Signed out everywhere else.")
+      await load()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
+  return (
+    <Card className="border-border/80 shadow-none">
+      <CardHeader>
+        <CardTitle>Signed-in devices</CardTitle>
+        <CardDescription>Everywhere you are currently signed in. Sign out a device you no longer use or do not recognise.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {!rows && !error && <p className="text-sm text-muted-foreground">Loading...</p>}
+        <ul className="divide-y divide-border rounded-md border border-border">
+          {rows?.map((s) => (
+            <li key={s.id} className="flex items-center justify-between gap-3 p-3">
+              <div className="min-w-0">
+                <p className="truncate font-medium">
+                  {describeAgent(s.user_agent)}
+                  {s.current && <span className="ml-2 rounded-full bg-accent/15 px-2 py-0.5 text-xs font-medium text-accent">This device</span>}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {s.ip || "unknown IP"} · active {new Date(s.last_seen_at).toLocaleString()} · signed in {new Date(s.created_at).toLocaleDateString()}
+                </p>
+              </div>
+              {!s.current && (
+                <Button variant="outline" size="sm" onClick={() => revoke(s.id)}>
+                  Sign out
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+        {rows && rows.length > 1 && (
+          <Button variant="outline" onClick={revokeOthers}>
+            Sign out everywhere else
+          </Button>
+        )}
+        {error && <p className="text-sm text-red-500">{error}</p>}
+        {note && <p className="text-sm text-muted-foreground">{note}</p>}
+      </CardContent>
+    </Card>
+  )
+}
 
 export default function SecurityPage() {
   const { me, loading } = useMe()
@@ -47,7 +135,8 @@ export default function SecurityPage() {
       {!loading && me?.bypass && (
         <Card className="border-border/80 shadow-none max-w-2xl">
           <CardContent className="pt-6 text-sm text-muted-foreground">
-            This is the local administrator session (localhost bypass). It has no password or passkeys. Sign in with a real account to manage them.
+            <p>This is the local administrator session. On the PC that runs the server you are signed in automatically, so there is no password, no passkey and no sign-out here.</p>
+            <p className="mt-2">To use a named account on this PC, open <code>http://localhost:3000/?preview_auth=1</code> and log in. To turn the automatic sign-in off, set <code>AUTH_BYPASS_LOCALHOST=false</code> in <code>caplayground.env</code>. Opening the server by its network address (for example <code>http://192.168.x.x:3000</code>) always asks for a login.</p>
           </CardContent>
         </Card>
       )}
@@ -90,6 +179,8 @@ export default function SecurityPage() {
               <PasskeyManager />
             </CardContent>
           </Card>
+
+          <SessionsCard />
 
           <div className="flex flex-wrap gap-2">
             {me.user.role === "admin" && (

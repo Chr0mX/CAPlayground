@@ -8,6 +8,7 @@ import { useLocalStorage } from "@/hooks/use-local-storage";
 import { useParams, useRouter } from "next/navigation";
 import { EditorProvider } from "@/components/editor/editor-context";
 import { MenuBar } from "@/components/editor/menu-bar";
+import { SaveBanner } from "@/components/editor/save-banner";
 import { LayersPanel } from "@/components/editor/layers-panel";
 import { StatesPanel } from "@/components/editor/states-panel";
 import { Inspector } from "@/components/editor/inspector";
@@ -16,6 +17,7 @@ import { MobileBottomBar } from "@/components/editor/mobile-bottom-bar";
 import EditorOnboarding from "@/components/editor/onboarding";
 import { BrowserWarning } from "@/components/editor/browser-warning";
 import { getProject } from "@/lib/storage";
+import { LoadProblemScreen, type LoadProblem } from "@/components/editor/load-problem";
 import { TimelineProvider } from "@/context/TimelineContext";
 import { cn } from "@/lib/utils";
 import { assetCache } from "@/hooks/use-asset-url";
@@ -25,6 +27,8 @@ export default function EditorPage() {
   const router = useRouter();
   const projectId = params?.id;
   const [meta, setMeta] = useState<{ id: string; name: string; width: number; height: number; background?: string } | null>(null);
+  const [loadProblem, setLoadProblem] = useState<LoadProblem | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [uiDensity] = useLocalStorage<'default' | 'compact'>("caplay_settings_ui_density", 'default');
   const [leftWidth, setLeftWidth] = useLocalStorage<number>("caplay_panel_left_width", 320);
   const [rightWidth, setRightWidth] = useLocalStorage<number>("caplay_panel_right_width", 400);
@@ -120,20 +124,31 @@ export default function EditorPage() {
   useEffect(() => {
     if (!projectId) return;
     assetCache.clear();
+    setLoadProblem(null);
     (async () => {
       try {
         const p = await getProject(projectId);
         if (!p) {
-          router.replace("/projects");
+          setLoadProblem({
+            kind: "missing",
+            message: "This project is not stored here. Projects kept in a browser are only visible in that browser at the same address; projects on the server are visible from every device after you sign in.",
+          });
           return;
         }
         setMeta({ id: p.id, name: p.name, width: p.width ?? 390, height: p.height ?? 844 });
-      } catch {
-        router.replace("/projects");
+      } catch (e) {
+        const status = typeof (e as any)?.status === "number" ? ((e as any).status as number) : undefined;
+        setLoadProblem({
+          kind: "error",
+          status,
+          message: status === 401 ? "Your session has ended. Sign in again to open this project." : `${(e as Error)?.message || "The project could not be loaded."} Nothing was changed.`,
+        });
       }
     })();
-  }, [projectId]);
+  }, [projectId, loadAttempt]);
 
+  if (loadProblem) return <LoadProblemScreen problem={loadProblem} onRetry={() => setLoadAttempt((n) => n + 1)} />;
+  if (projectId && !meta) return <div className="min-h-screen flex items-center justify-center text-sm text-muted-foreground">Loading project...</div>;
   if (!projectId || !meta) return null;
 
   return (
@@ -165,6 +180,7 @@ export default function EditorPage() {
             setRightWidth={setRightWidth}
             setStatesHeight={setStatesHeight}
           />
+          <SaveBanner />
           <div className="flex-1 px-4 py-4 overflow-hidden">
             {isMobilePortrait ? (
               // Mobile portrait layout -  toggle between full canvas or full panel screen

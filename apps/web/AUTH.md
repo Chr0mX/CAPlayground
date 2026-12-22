@@ -15,7 +15,7 @@ Real environment variables win over the file. Changing a `NEXT_PUBLIC_*` value m
 ## Setup
 1. Nothing is required for local accounts. For Supabase, apply the migration and set the variables above.
 2. Start it (below). Edit `caplayground.env` for anything else; `apps/web/.env.example` lists every option.
-3. `bun install && bun run build && bun run start` (dev: `bun run dev`). Both use `server.mjs`, which records the real
+3. `npm ci && npm run build && npm run start` in `apps/web` (dev: `npm run dev`). Both use `server.mjs`, which records the real
    socket peer (Next fills `X-Forwarded-*` itself, so the bypass cannot be decided from headers alone).
    `start:next` / `dev:next` skip it: no localhost bypass and client IPs log as `unknown` unless `TRUST_PROXY` applies.
 3b. Windows: double-click `Start-CAPlayground.bat` (repo root). It runs `scripts/windows/run-from-source.js`: `npm ci` when
@@ -23,8 +23,21 @@ Real environment variables win over the file. Changing a `NEXT_PUBLIC_*` value m
    settings in `caplayground.env` first. Opened from that PC you are the local admin; other devices must sign in.
 4. On start, if no admin exists the server creates one named `admin` with a random password and prints it once in the terminal
    (it is stored only as a hash). Use `INITIAL_ADMIN_USER` / `INITIAL_ADMIN_PASSWORD` to choose your own instead, or
-   `AUTH_STARTUP_ADMIN=false` to create the owner on the "Get Started" screen. Lost the password? Open the app from the server PC
-   (localhost bypass) and reset it on the Users page.
+   `AUTH_STARTUP_ADMIN=false` to create the owner on the "Get Started" screen. Lost the password? Run `npm run reset-admin` in
+   `apps/web` (or `node scripts/reset-admin.mjs [username]`) on the server machine: it sets a new random password, signs that account out
+   everywhere and prints it. Or open the app on the server PC (localhost bypass) and reset it on the Users page.
+
+## Settings precedence
+real environment variable > `caplayground.local.env` > `caplayground.env` > (for the Next.js-managed `apps/web/.env.local`, which is read only for variables none of those set).
+
+## Sessions
+Sessions are revocable server-side rows. A session that is used slides forward (`AUTH_SESSION_TTL_HOURS`, default 168, is the idle window) up to a hard cap
+(`AUTH_SESSION_MAX_DAYS`, default 30); the cookie is re-issued when it slides. `/security` lists your signed-in devices and can sign them out. Expired sessions and
+passkey challenges are purged at start and hourly.
+
+## Download counters
+Without the upstream Supabase `wallpaper_stats` project, downloads are counted in the account database (`auth_download_stats`; the same person downloading the same
+wallpaper again within 30 minutes counts once).
 
 ## Design notes
 - Passwords: scrypt N=2^17 r=8 p=1 (~128 MiB, ~0.3 s). Passkeys: `@simplewebauthn/server` v14, discoverable, user verification required.

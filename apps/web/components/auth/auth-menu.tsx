@@ -40,11 +40,13 @@ export function AuthMenu() {
             </DropdownMenuItem>
           </>
         )}
-        {!me.bypass && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={signOut}><LogOut className="mr-2 h-4 w-4" /> Sign out (local)</DropdownMenuItem>
-          </>
+        <DropdownMenuSeparator />
+        {me.bypass ? (
+          <DropdownMenuItem asChild>
+            <Link href="/security"><LogOut className="mr-2 h-4 w-4" /> Why am I not signed out?</Link>
+          </DropdownMenuItem>
+        ) : (
+          <DropdownMenuItem onClick={signOut}><LogOut className="mr-2 h-4 w-4" /> Sign out</DropdownMenuItem>
         )}
       </DropdownMenuContent>
     </DropdownMenu>

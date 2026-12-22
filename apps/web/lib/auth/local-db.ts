@@ -93,6 +93,11 @@ create table if not exists auth_log (
 create index if not exists auth_log_at_idx on auth_log (at desc);
 create index if not exists auth_log_event_at_idx on auth_log (event, at desc);
 create index if not exists auth_log_ip_at_idx on auth_log (ip, at desc);
+create table if not exists auth_download_stats (
+  item_id text primary key,
+  downloads integer not null default 0,
+  updated_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
 create table if not exists auth_meta (
   key text primary key,
   created_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
@@ -102,7 +107,7 @@ create table if not exists auth_meta (
 const BOOL_COLS = new Set(["disabled", "backed_up"])
 const ARRAY_COLS = new Set(["transports"])
 const ID = /^[a-z_][a-z0-9_]*$/
-const TABLES = new Set(["auth_users", "auth_sessions", "auth_passkeys", "auth_challenges", "auth_groups", "auth_group_members", "auth_group_tags", "auth_item_tags", "auth_log", "auth_meta"])
+const TABLES = new Set(["auth_users", "auth_sessions", "auth_passkeys", "auth_challenges", "auth_groups", "auth_group_members", "auth_group_tags", "auth_item_tags", "auth_log", "auth_meta", "auth_download_stats"])
 
 class HttpError extends Error {
   constructor(public status: number, message: string, public code?: string, public details?: string) {

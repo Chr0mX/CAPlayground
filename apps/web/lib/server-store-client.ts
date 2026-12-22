@@ -17,6 +17,14 @@ export function serverStoreInfo(): Promise<ServerStoreInfo> {
   return info
 }
 
+/** A failed /api/store call. `status` 401 = session ended, 403 = security check, 413 = file too large. */
+export class StoreError extends Error {
+  constructor(public status: number, message: string) {
+    super(message)
+    this.name = "StoreError"
+  }
+}
+
 async function call(url: string, init: RequestInit = {}): Promise<Response> {
   const method = (init.method || "GET").toUpperCase()
   const headers = new Headers(init.headers)
@@ -25,7 +33,7 @@ async function call(url: string, init: RequestInit = {}): Promise<Response> {
   if (!res.ok && res.status !== 404) {
     let msg = `Server storage error (${res.status})`
     try { msg = (await res.json()).error || msg } catch {}
-    throw new Error(msg)
+    throw new StoreError(res.status, msg)
   }
   return res
 }
@@ -51,7 +59,9 @@ export async function deleteProject(id: string): Promise<void> {
   await call(P(id), { method: "DELETE" })
 }
 export async function putText(projectId: string, path: string, data: string): Promise<void> {
-  await call(`${P(projectId)}/file?path=${enc(path)}`, { method: "PUT", body: data })
+  // keepalive lets small writes finish while the page is being closed (browsers cap in-flight keepalive bodies at 64 KB).
+  const keepalive = new Blob([data]).size < 50_000
+  await call(`${P(projectId)}/file?path=${enc(path)}`, { method: "PUT", body: data, keepalive })
 }
 export async function putBlob(projectId: string, path: string, data: Blob | ArrayBuffer): Promise<void> {
   await call(`${P(projectId)}/file?path=${enc(path)}`, { method: "PUT", body: data })

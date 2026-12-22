@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server"
-import { SESSION_COOKIE } from "./config"
+import { SESSION_COOKIE, getAuthConfig } from "./config"
 import { AuthError } from "./db"
 import { logBypassOnce } from "./authlog"
 import { getClientIp, isLocalhostBypass, isSecureRequest } from "./net"
@@ -13,6 +13,8 @@ export interface AuthContext {
   bypass: boolean
   ip: string
   userAgent: string | null
+  /** Set when the session was just extended: the response should re-issue the cookie. */
+  refreshCookie?: { token: string; maxAgeSec: number }
 }
 
 export const LOCAL_ADMIN = { id: "local-bypass", username: "localhost", role: "admin" as Role }
@@ -42,7 +44,17 @@ export async function authenticate(req: Request): Promise<AuthContext | null> {
   if (token) {
     try {
       const s = await resolveSession(token)
-      if (s) return { user: s.user, sessionId: s.sessionId, csrfToken: s.csrfToken, bypass: false, ip, userAgent }
+      if (s) {
+        return {
+          user: s.user,
+          sessionId: s.sessionId,
+          csrfToken: s.csrfToken,
+          bypass: false,
+          ip,
+          userAgent,
+          refreshCookie: s.refreshed ? { token, maxAgeSec: Math.floor(getAuthConfig().sessionTtlMs / 1000) } : undefined,
+        }
+      }
     } catch (e) {
       console.error("[auth] session lookup failed:", (e as Error).message)
     }

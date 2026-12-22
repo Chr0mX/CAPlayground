@@ -63,10 +63,24 @@ export function EditorOnboarding({ showLeft, showRight }: { showLeft: boolean; s
       placement: "left",
     },
     {
+      id: "layer-types",
+      selector: '[data-tour-id="inspector"]',
+      title: "Layer types",
+      body: "Layers can be shapes, text, images, video, gradients, particle emitters, replicators and liquid glass. The Inspector tabs change to match the selected layer. Gyro projects add parallax that follows device motion.",
+      placement: "left",
+    },
+    {
+      id: "export",
+      selector: '[data-tour-id="export-button"]',
+      title: "Export",
+      body: "When you are done, export a .tendies file for Nugget or Pocket Poster, or a .ca bundle. Your project is saved automatically while you work; the badge on the left of the menu bar shows Saving, Saved or Not saved.",
+      placement: "bottom",
+    },
+    {
       id: "settings",
       selector: '[data-tour-id="settings-button"]',
       title: "Settings",
-      body: "Configure snapping behavior, see keyboard shortcuts, and reset this onboarding to view it again.",
+      body: "Configure snapping behavior, see keyboard shortcuts, and replay this tour any time with the reset button here.",
       placement: "bottom",
     },
   ], []);
@@ -79,7 +93,7 @@ export function EditorOnboarding({ showLeft, showRight }: { showLeft: boolean; s
       if (step.id === "layers" || step.id === "states") {
         if (!showLeft) { i = (i + 1) % steps.length; continue; }
       }
-      if (step.id === "inspector") {
+      if (step.id === "inspector" || step.id === "layer-types") {
         if (!showRight) { i = (i + 1) % steps.length; continue; }
       }
       const el = document.querySelector(step.selector) as HTMLElement | null;

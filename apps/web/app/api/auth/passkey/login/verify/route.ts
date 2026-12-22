@@ -15,7 +15,7 @@ export const POST = handle({ auth: "none" }, async ({ req, ip, userAgent }) => {
   const rl = await checkLoginRateLimit(ip, null)
   if (rl.limited) {
     await logAuthEvent({ event: "passkey_failure", ip, userAgent, detail: RATE_LIMITED_DETAIL })
-    const res = fail(429, "Too many failed attempts. Please wait and try again later.")
+    const res = fail(429, `Too many failed attempts. Try again in about ${Math.max(1, Math.ceil(rl.retryAfterSec / 60))} minutes.`)
     res.headers.set("Retry-After", String(rl.retryAfterSec))
     return res
   }

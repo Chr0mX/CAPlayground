@@ -18,47 +18,40 @@ CAPlayground is a web-based Core Animation editor for making stunning wallpapers
 
 ### Prerequisites
 
-- Node.js 20+
-- Bun
+- Node.js 22.5 or newer (accounts are stored in a local SQLite file via `node:sqlite`)
+- npm (comes with Node). Bun also works for development, but `package-lock.json` is the lockfile the Windows launcher installs from.
 
-### Install
-Install project dependencies:
-```bash
-bun install
-```
+### Windows: one click
 
-### Development
-To start the dev server:
-```bash
-bun run dev
-```
+Double-click `Start-CAPlayground.bat`. It installs dependencies, builds when the code changed, starts the server on port 3000 and opens the browser. The first time, the terminal prints the password of the `admin` account once. Opened on that PC you are signed in automatically; every other device logs in.
 
-Open http://localhost:3000 in your browser.
-
-### Environment variables (optional for auth)
-
-Authentication is powered by Supabase. If you don't provide auth keys, the site still runs, but account features are disabled and protected routes will show a message.
-
-Create a `.env.local` in the project root with:
-
-```
-NEXT_PUBLIC_SUPABASE_URL=your_supabase_project_url
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
-# Only required for server-side account deletion API
-SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
-```
-
-When these are missing:
-
-- `app/signin/page.tsx` displays "Sign in disabled" and disables auth actions.
-- `app/forgot-password/page.tsx` and `app/reset-password/page.tsx` show a notice and disable actions.
-- `app/api/account/delete/route.ts` returns 501 with a clear message.
-
-### Build & Start
+### Any platform
 
 ```bash
-bun run build && bun run start
+cd apps/web
+npm ci
+npm run build && npm run start      # development: npm run dev
 ```
+
+Open http://localhost:3000. `npm run start` and `npm run dev` run `server.mjs` (needed for the localhost sign-in and for real client IPs in the Auth Log); `start:next` / `dev:next` run plain Next.js without it.
+
+### Settings
+
+Everything is configured in `caplayground.env` in the repository root (safe defaults, committed). Put secrets and per-PC overrides in `caplayground.local.env` (same format, git-ignored, wins over the first file). A real environment variable wins over both. Restart the server after editing. The full list is in [`apps/web/AUTH.md`](apps/web/AUTH.md) and `apps/web/.env.example`.
+
+Accounts and server-side projects live in one data folder (default `projects-data/`):
+
+```
+projects-data/
+  auth.sqlite        accounts, passkeys, groups, auth log
+  projects/<id>/     your projects
+  imports/           .tendies library
+  user imports/      files imported in the editor
+```
+
+Optional: use a Supabase project for accounts instead (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, then apply `apps/web/supabase/migrations/*.sql`). Supabase also enables the original cloud features (cloud sign-in page, Google Drive sync, wallpaper submissions); without it those are hidden.
+
+Lost the admin password? On the server machine run `npm run reset-admin` in `apps/web` (or `node scripts/reset-admin.mjs`).
 
 ## Contributing
 

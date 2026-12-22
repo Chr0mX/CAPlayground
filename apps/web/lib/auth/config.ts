@@ -87,6 +87,8 @@ export function getAuthConfig() {
     origins: readList("AUTH_ORIGIN").map((o) => o.replace(/\/+$/, "")),
 
     sessionTtlMs: readInt("AUTH_SESSION_TTL_HOURS", 24 * 7, 1) * 3_600_000,
+    /** Hard cap on a session's total life even if it is used every day (sessions slide forward while in use). */
+    sessionMaxMs: readInt("AUTH_SESSION_MAX_DAYS", 30, 1) * 86_400_000,
     sessionCacheMs: readInt("AUTH_SESSION_CACHE_SECONDS", 0, 0) * 1000,
 
     logRetentionDays: readInt("AUTH_LOG_RETENTION_DAYS", 0, 0),

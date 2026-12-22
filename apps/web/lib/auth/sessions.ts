@@ -14,6 +14,17 @@ export interface ResolvedSession {
   sessionId: string
   csrfToken: string
   user: SessionUser
+  /** True when this request extended the session; the caller refreshes the cookie so browser and server agree. */
+  refreshed?: boolean
+}
+
+export interface SessionInfo {
+  id: string
+  created_at: string
+  last_seen_at: string
+  expires_at: string
+  ip: string | null
+  user_agent: string | null
 }
 
 const TOUCH_INTERVAL_MS = 5 * 60_000
@@ -63,25 +74,31 @@ export async function resolveSession(token: string): Promise<ResolvedSession | n
 
   const res = await db()
     .from("auth_sessions")
-    .select("id, csrf_token, expires_at, last_seen_at, user:auth_users!inner(id, username, role, disabled)")
+    .select("id, csrf_token, created_at, expires_at, last_seen_at, user:auth_users!inner(id, username, role, disabled)")
     .eq("token_hash", key)
     .maybeSingle()
   const row = unwrap(res, "resolve session") as any
   let value: ResolvedSession | null = null
   if (row) {
     const user = Array.isArray(row.user) ? row.user[0] : row.user
-    const expired = new Date(row.expires_at).getTime() <= Date.now()
+    const cfg = getAuthConfig()
+    const now = Date.now()
+    const hardLimit = new Date(row.created_at).getTime() + cfg.sessionMaxMs
+    const expired = new Date(row.expires_at).getTime() <= now || hardLimit <= now
     if (user && !user.disabled && !expired) {
       value = { sessionId: row.id, csrfToken: row.csrf_token, user: { id: user.id, username: user.username, role: user.role } }
-      if (Date.now() - new Date(row.last_seen_at).getTime() > TOUCH_INTERVAL_MS) {
+      if (now - new Date(row.last_seen_at).getTime() > TOUCH_INTERVAL_MS) {
         // Throttled: at most one write per session per 5 minutes, never per request or per byte range.
-        await db().from("auth_sessions").update({ last_seen_at: new Date().toISOString() }).eq("id", row.id)
+        // Active sessions slide forward (up to the hard cap), so an editor left open all day is not cut off.
+        const expiresAt = new Date(Math.min(now + cfg.sessionTtlMs, hardLimit)).toISOString()
+        await db().from("auth_sessions").update({ last_seen_at: new Date(now).toISOString(), expires_at: expiresAt }).eq("id", row.id)
+        value.refreshed = true
       }
     }
   }
   if (ttl > 0) {
     if (cache.size > 500) cache.clear()
-    cache.set(key, { at: Date.now(), value })
+    cache.set(key, { at: Date.now(), value: value ? { ...value, refreshed: undefined } : null })
   }
   return value
 }
@@ -102,6 +119,25 @@ export async function revokeUserSessions(userId: string, exceptSessionId?: strin
 
 export async function purgeExpiredSessions() {
   await db().from("auth_sessions").delete().lt("expires_at", new Date().toISOString())
+}
+
+/** The user's live sessions, most recently used first (never exposes tokens or hashes). */
+export async function listUserSessions(userId: string): Promise<SessionInfo[]> {
+  const res = await db()
+    .from("auth_sessions")
+    .select("id, created_at, last_seen_at, expires_at, ip, user_agent")
+    .eq("user_id", userId)
+    .gt("expires_at", new Date().toISOString())
+    .order("last_seen_at", { ascending: false })
+  return unwrap(res, "list sessions") as SessionInfo[]
+}
+
+/** Revokes one of the user's own sessions. Returns false if it did not exist or belongs to someone else. */
+export async function revokeSessionById(userId: string, sessionId: string): Promise<boolean> {
+  const res = await db().from("auth_sessions").delete().eq("id", sessionId).eq("user_id", userId).select("id")
+  const rows = unwrap(res, "revoke session") as unknown[]
+  clearSessionCache()
+  return rows.length > 0
 }
 
 export function safeEqual(a: string, b: string): boolean {

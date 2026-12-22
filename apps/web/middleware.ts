@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server"
-import { authenticate } from "@/lib/auth/guard"
-import { getPublicBase, isSameOriginRequest } from "@/lib/auth/net"
+import { authenticate, setSessionCookie } from "@/lib/auth/guard"
+import { explainOriginMismatch, getPublicBase, isSameOriginRequest } from "@/lib/auth/net"
 
 /**
  * Server-side gate for every page and API route. Nothing here proxies, buffers or rewrites response
@@ -37,13 +37,25 @@ function redirectTo(req: NextRequest, path: string) {
   return res
 }
 
+const gm = globalThis as unknown as { __capOriginLogged?: Set<string> }
+
+/** One terminal line per distinct mismatch, so a misconfigured proxy is diagnosable without flooding the log. */
+function logOriginMismatchOnce(req: NextRequest) {
+  const seen = (gm.__capOriginLogged ??= new Set<string>())
+  const key = `${req.headers.get("origin") ?? ""}|${req.headers.get("host") ?? ""}`
+  if (seen.has(key) || seen.size > 50) return
+  seen.add(key)
+  console.warn(explainOriginMismatch(req.method, req.nextUrl.pathname, req.headers))
+}
+
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl
   const isApi = pathname.startsWith("/api/")
 
   // CSRF layer 1: unsafe methods must be same-origin (Origin / Sec-Fetch-Site / Referer).
   if (!SAFE_METHODS.has(req.method) && !isSameOriginRequest(req.method, req.headers)) {
-    return json(403, "Cross-origin request rejected.")
+    logOriginMismatchOnce(req)
+    return json(403, "Request blocked: this page's address does not match the server's settings. The administrator can find the reason in the server terminal (AUTH_ORIGIN / TRUST_PROXY).")
   }
 
   if (PUBLIC_EXACT.has(pathname) || pathname.startsWith("/api/auth/passkey/login/")) {
@@ -65,13 +77,16 @@ export async function middleware(req: NextRequest) {
     }
     const res = NextResponse.next()
     res.headers.set("Cache-Control", "private, no-store")
+    if (auth.refreshCookie) setSessionCookie(res, req, auth.refreshCookie.token, auth.refreshCookie.maxAgeSec)
     return res
   }
 
   if (!auth) return isApi ? json(401, "Authentication required.") : redirectTo(req, "/")
   if (isAdminPath(pathname) && auth.user.role !== "admin") return isApi ? json(403, "Admin access required.") : redirectTo(req, "/")
 
-  return NextResponse.next()
+  const res = NextResponse.next()
+  if (auth.refreshCookie) setSessionCookie(res, req, auth.refreshCookie.token, auth.refreshCookie.maxAgeSec)
+  return res
 }
 
 export const config = {

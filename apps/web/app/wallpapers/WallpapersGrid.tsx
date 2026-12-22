@@ -17,7 +17,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog"
-import { getSupabaseBrowserClient } from "@/lib/supabase"
+import { AUTH_ENABLED, getSupabaseBrowserClient } from "@/lib/supabase"
 import type { AnyLayer, CAAsset, CAProjectBundle } from "@/lib/ca/types"
 import { ensureUniqueProjectName, createProject, listProjects, putBlobFile, putTextFile } from "@/lib/storage"
 import { useToast } from "@/hooks/use-toast"
@@ -47,7 +47,6 @@ function isVideo(src: string) {
 }
 
 export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
-  console.log('WallpapersGrid loaded with data:', data.wallpapers.map(w => ({ name: w.name, id: w.id })))
   const supabase = getSupabaseBrowserClient()
   const searchParams = useSearchParams()
   const router = useRouter()
@@ -80,18 +79,15 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
   const [copiedWallpaperId, setCopiedWallpaperId] = useState<string | number | null>(null)
 
   const trackDownload = useCallback((wallpaperId: string, wallpaperName: string) => {
-    console.log('Tracking download for wallpaper:', wallpaperId, wallpaperName)
     fetch('/api/wallpapers/download', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ wallpaperId, name: wallpaperName }),
     })
       .then(res => {
-        console.log('Download tracking response:', res.status, res.statusText)
         return res.json()
       })
       .then(data => {
-        console.log('Download tracking result:', data)
         if (data.counted === false) {
           console.warn('Download not counted due to rate limit')
         }
@@ -266,17 +262,14 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
   }, [searchParams, data.wallpapers, handleOpenInEditor, router])
 
   useEffect(() => {
-    console.log('Fetching download stats...')
     fetch('/api/wallpapers/stats')
       .then(res => res.json())
       .then((stats: Array<{ id: string; downloads: number }> | { error: string }) => {
-        console.log('Download stats received:', stats)
         if (Array.isArray(stats)) {
           const statsMap = stats.reduce((acc, stat) => {
             acc[stat.id] = stat.downloads
             return acc
           }, {} as Record<string, number>)
-          console.log('Stats map:', statsMap)
           setDownloadStats(statsMap)
         } else {
           console.warn('Stats API returned error:', stats)
@@ -352,12 +345,14 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
   return (
     <div className="space-y-6">
       <div className="max-w-xl mx-auto w-full space-y-3">
-        <div className="flex justify-center">
-          <Button onClick={() => setIsSubmitDialogOpen(true)} className="gap-2">
-            <Upload className="h-4 w-4" />
-            Submit Wallpaper
-          </Button>
-        </div>
+        {AUTH_ENABLED && (
+          <div className="flex justify-center">
+            <Button onClick={() => setIsSubmitDialogOpen(true)} className="gap-2">
+              <Upload className="h-4 w-4" />
+              Submit Wallpaper
+            </Button>
+          </div>
+        )}
         <div className="flex gap-3">
           <Input
             value={q}

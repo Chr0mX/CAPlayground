@@ -41,6 +41,9 @@ type TendiesBundle = {
   background?: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any };
   wallpaper?: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any };
 };
+import { AUTH_ENABLED } from "@/lib/supabase";
+import { ProjectsEmptyState } from "@/components/projects/empty-state";
+import { serverStoreInfo } from "@/lib/server-store-client";
 import { ensureUniqueProjectName, createProject, updateProject, deleteProject, getProject, listFiles, listProjects, putBlobFile, putTextFile, isUsingOPFS, saveUserImport } from "@/lib/storage";
 import { blendModes } from "@/lib/blending";
 import {
@@ -274,6 +277,10 @@ function ProjectsContent() {
   const searchParams = useSearchParams();
   const [projects, setProjects] = useState<Project[]>([]);
   const [storageFallback, setStorageFallback] = useState<boolean>(false);
+  const [listState, setListState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [listError, setListError] = useState('');
+  const [reloadTick, setReloadTick] = useState(0);
+  const [storageWhere, setStorageWhere] = useState<'server' | 'browser' | null>(null);
 
   useEffect(() => {
     document.title = "CAPlayground - Projects";
@@ -471,6 +478,8 @@ function ProjectsContent() {
     (async () => {
       try {
         try {
+          const info = await serverStoreInfo();
+          setStorageWhere(info.enabled ? 'server' : 'browser');
           const using = await isUsingOPFS();
           setStorageFallback(!using);
         } catch {}
@@ -479,7 +488,7 @@ function ProjectsContent() {
         const list: Project[] = ls ? JSON.parse(ls) : [];
         if (!list || list.length === 0) {
           const idbList = await listProjects();
-          setProjects(idbList.map(p => ({ id: p.id, name: p.name, createdAt: p.createdAt, width: p.width, height: p.height })));
+          setProjects(idbList.map(p => ({ id: p.id, name: p.name, createdAt: p.createdAt, width: p.width, height: p.height }))); setListState('ready'); setListError('');
           return;
         }
 
@@ -552,13 +561,18 @@ function ProjectsContent() {
           localStorage.removeItem('caplayground-projects');
         } catch {}
         const idbList = await listProjects();
-        setProjects(idbList.map(p => ({ id: p.id, name: p.name, createdAt: p.createdAt, width: p.width, height: p.height })));
+        setProjects(idbList.map(p => ({ id: p.id, name: p.name, createdAt: p.createdAt, width: p.width, height: p.height }))); setListState('ready'); setListError('');
       } catch {
-        const idbList = await listProjects();
-        setProjects(idbList.map(p => ({ id: p.id, name: p.name, createdAt: p.createdAt, width: p.width, height: p.height })));
+        try {
+          const idbList = await listProjects();
+          setProjects(idbList.map(p => ({ id: p.id, name: p.name, createdAt: p.createdAt, width: p.width, height: p.height }))); setListState('ready'); setListError('');
+        } catch (e) {
+          setListState('error');
+          setListError((e as Error)?.message || 'The project list could not be loaded.');
+        }
       }
     })();
-  }, []);
+  }, [reloadTick]);
 
   const renderHighlighted = (text: string, q: string) => {
     const query = (q || "").trim();
@@ -1693,13 +1707,13 @@ function ProjectsContent() {
                   Loading cloud...
                 </span>
               )}
-              {storageFallback && (
+              {storageFallback && storageWhere === 'browser' && (
                 <span className="text-[10px] md:text-xs px-2 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
                   Storage: IndexedDB fallback
                 </span>
               )}
             </div>
-            <p className="text-muted-foreground">Create and manage your CoreAnimation projects stored locally on your device.</p>
+            <p className="text-muted-foreground">{storageWhere === 'server' ? 'Create and manage your CoreAnimation projects. They are saved on this server, so they look the same from every device you sign in on.' : 'Create and manage your CoreAnimation projects, stored in this browser on this device.'}</p>
             {/* Search & filters */}
             <div className="mt-4 flex gap-2 items-center">
               <Input
@@ -1877,6 +1891,7 @@ function ProjectsContent() {
                 >
                   <Trash2 className="h-4 w-4 mr-2" /> Delete ({selectedIds.length})
                 </Button>
+                {AUTH_ENABLED && (
                 <Button
                   onClick={handleUploadToDrive}
                   disabled={selectedIds.length === 0}
@@ -1884,6 +1899,7 @@ function ProjectsContent() {
                 >
                   <Cloud className="h-4 w-4 mr-2" /> Sync to Cloud ({selectedIds.length})
                 </Button>
+                )}
               </>
             )}
           </div>
@@ -2007,11 +2023,19 @@ function ProjectsContent() {
             {query || dateFilter !== "all" ? ` of ${projectsArray.length}` : ""})
           </h2>
           
-          {projectsArray.length === 0 ? (
-            <div className="text-center py-12">
-              <Folder className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
-              <p className="text-muted-foreground">No projects yet. Create your first project to get started!</p>
+          {listState === 'error' ? (
+            <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-6 text-center space-y-3">
+              <p className="font-semibold text-red-800 dark:text-red-300">Your projects could not be loaded.</p>
+              <p className="text-sm text-muted-foreground">{listError} Nothing was deleted; the projects are still where they were saved.</p>
+              <div className="flex justify-center gap-2">
+                <Button onClick={() => { setListState('loading'); setReloadTick((n) => n + 1); }}>Try again</Button>
+                <Button variant="outline" onClick={() => (window.location.href = "/security")}>Account &amp; Security</Button>
+              </div>
             </div>
+          ) : listState === 'loading' ? (
+            <p className="py-12 text-center text-muted-foreground">Loading your projects...</p>
+          ) : projectsArray.length === 0 ? (
+            <ProjectsEmptyState onNew={() => setIsCreateOpen(true)} onImport={handleImportClick} />
           ) : filteredProjects.length === 0 ? (
             <div className="text-center py-12">
               <Folder className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
@@ -2121,7 +2145,7 @@ function ProjectsContent() {
                                 <Edit3 className="h-4 w-4 mr-2" />
                                 Rename
                               </DropdownMenuItem>
-                              {project.storageLocation !== 'Cloud' && (
+                              {AUTH_ENABLED && project.storageLocation !== 'Cloud' && (
                                 <DropdownMenuItem onClick={async (e) => {
                                   e.stopPropagation();
                                   await syncSingleProject(project.id);
@@ -2248,7 +2272,7 @@ function ProjectsContent() {
                                   <Edit3 className="h-4 w-4 mr-2" />
                                   Rename
                                 </DropdownMenuItem>
-                                {project.storageLocation !== 'Cloud' && (
+                                {AUTH_ENABLED && project.storageLocation !== 'Cloud' && (
                                   <DropdownMenuItem onClick={async (e) => {
                                     e.stopPropagation();
                                     await syncSingleProject(project.id);
@@ -2637,7 +2661,8 @@ function ProjectsContent() {
         </AlertDialog>
 
         {/* accept tos or go away when signed out */}
-        <AlertDialog open={isTosOpen && !isSignedIn}>
+        {/* Upstream's terms prompt belongs to the optional cloud accounts; on a self-hosted server people already signed in to reach this page. */}
+        <AlertDialog open={isTosOpen && !isSignedIn && AUTH_ENABLED}>
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>Agree to Terms of Service</AlertDialogTitle>

@@ -15,6 +15,16 @@ const repo = path.resolve(__dirname, '..', '..');
 // per-PC overrides, wins over the first). Real environment variables win over both. Loaded before anything reads PORT.
 const cfgFile = path.join(repo, 'caplayground.env');
 const cfg = require('./../load-config.cjs').loadConfig();
+
+// Node version: Next needs 18.18+; local accounts (the default) use node:sqlite, which needs 22.5+.
+{
+  const [maj, min] = process.versions.node.split('.').map(Number);
+  const supabase = process.env.AUTH_STORAGE === 'supabase' || (process.env.AUTH_STORAGE !== 'local' && process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
+  if (maj < 18 || (maj === 18 && min < 18) || (!supabase && (maj < 22 || (maj === 22 && min < 5)))) {
+    console.error(`Node.js ${process.versions.node} is too old. Install the current LTS (22.5 or newer) from https://nodejs.org and run this again.`);
+    process.exit(1);
+  }
+}
 const web = path.join(repo, 'apps', 'web');
 const PORT = Number(process.env.PORT || 3000);
 const isWin = process.platform === 'win32';

@@ -8,7 +8,8 @@
     "dev:next": "next dev",
     "lint": "next lint",
     "start": "node server.mjs",
-    "start:next": "next start"
+    "start:next": "next start",
+    "reset-admin": "node ../../scripts/reset-admin.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",

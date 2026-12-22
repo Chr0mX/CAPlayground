@@ -4,13 +4,9 @@ Thanks for your interest in contributing! This guide helps you get set up and su
 
 ## Getting Set Up
 
-- Node.js 20+ and Bun (recommended) or npm
-- Install deps:
-  - bun install
-  - or: npm install
-- Run the app:
-  - bun dev
-  - or: npm run dev
+- Node.js 22.5+ (local accounts use `node:sqlite`) and npm
+- Install deps (in `apps/web`): `npm ci`
+- Run the app: `npm run dev` (it starts `server.mjs`; settings come from `caplayground.env`)
 
 ## Project Structure
 
@@ -44,8 +40,8 @@ Thanks for your interest in contributing! This guide helps you get set up and su
 - [ ] Linked issue (if applicable)
 - [ ] Clear description of changes and rationale
 - [ ] Screenshots/GIFs for visual changes
-- [ ] Verified build: `bun build`
-- [ ] Verified run: `bun dev` and exercised the changed areas
+- [ ] Verified build: `npm run build`
+- [ ] Verified run: `npm run dev` and exercised the changed areas
 - [ ] No console errors; no type errors
 
 ## How to Submit a PR

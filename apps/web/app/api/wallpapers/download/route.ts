@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server"
 import { authenticate } from "@/lib/auth/guard"
 import { getClientIp } from "@/lib/auth/net"
 import { loadLibrary } from "@/lib/auth/library"
+import { countDownload } from "@/lib/auth/download-stats"
+import { runtimeEnv } from "@/lib/runtime-env"
 import { authorizeDownload } from "@/lib/auth/downloads"
 
 export const runtime = 'nodejs'
@@ -32,12 +34,13 @@ export async function POST(request: NextRequest) {
     const denied = await authorizeDownload(auth, item)
     if (denied) return denied
 
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
-    const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
-    
+    const supabaseUrl = runtimeEnv("NEXT_PUBLIC_SUPABASE_URL")
+    const supabaseServiceKey = runtimeEnv("SUPABASE_SERVICE_ROLE_KEY")
+
     if (!supabaseUrl || !supabaseServiceKey) {
-      console.error("Supabase not configured for download tracking")
-      return NextResponse.json({ error: "Service not configured" }, { status: 500 })
+      // No upstream stats project: count in this server's own account database.
+      const counted = await countDownload(auth.bypass ? `local:${auth.ip}` : auth.user.id, String(wallpaperId))
+      return NextResponse.json({ success: true, counted })
     }
 
     const userFingerprint = getUserFingerprint(request)
