@@ -91,6 +91,8 @@ export function getAuthConfig() {
 
     logRetentionDays: readInt("AUTH_LOG_RETENTION_DAYS", 0, 0),
 
+    /** Create an "admin" account with a random password (printed to the terminal) when no admin exists. */
+    startupAdmin: readBool("AUTH_STARTUP_ADMIN", true),
     setupToken: (process.env.AUTH_SETUP_TOKEN || "").trim(),
     initialAdminUser: (process.env.INITIAL_ADMIN_USER || "").trim(),
     initialAdminPassword: process.env.INITIAL_ADMIN_PASSWORD || "",

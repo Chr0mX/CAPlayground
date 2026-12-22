@@ -85,7 +85,43 @@ async function atomicWriteText(file: string, text: string) {
   await rename(tmp, file)
 }
 
+/**
+ * A projects folder written by the single-user layout (<root>/<projectId>/meta.json, as the
+ * fix/import-arbitrary-ca-bundles branch does) is adopted by the localhost admin: each such project
+ * folder is moved (renamed, not copied) to <root>/local/<projectId>. Runs once per process.
+ */
+let adopted = false
+async function adoptLegacyProjects() {
+  if (adopted) return
+  adopted = true
+  const root = requireRoot()
+  let names: string[] = []
+  try {
+    names = await readdir(root)
+  } catch {
+    return
+  }
+  let moved = 0
+  for (const n of names) {
+    if (!ID_RE.test(n) || n === "local") continue
+    try {
+      await stat(path.join(root, n, "meta.json"))
+    } catch {
+      continue
+    }
+    try {
+      await mkdir(path.join(root, "local"), { recursive: true })
+      await rename(path.join(root, n), path.join(root, "local", n))
+      moved++
+    } catch (e) {
+      console.error(`[store] could not adopt legacy project "${n}":`, (e as Error).message)
+    }
+  }
+  if (moved) console.log(`[store] moved ${moved} existing project(s) from ${root} into ${path.join(root, "local")} (owned by the localhost admin)`)
+}
+
 export async function listProjects(userKey: string): Promise<ProjectMeta[]> {
+  if (userKey === "local") await adoptLegacyProjects()
   const dir = userDir(userKey)
   let names: string[] = []
   try {

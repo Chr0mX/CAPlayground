@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto"
 import { getAuthConfig } from "./config"
 import { AuthError, db, isUniqueViolation } from "./db"
 import { countAdmins, createUser, type DbUser } from "./users"
@@ -33,24 +34,53 @@ export async function createInitialAdmin(username: string, password: string): Pr
   }
 }
 
-let envBootstrapDone = false
+const g = globalThis as unknown as { __capStartupAdminDone?: boolean }
 
-/** INITIAL_ADMIN_USER / INITIAL_ADMIN_PASSWORD: creates the first admin on first contact if none exists. */
-export async function ensureInitialAdminFromEnv(): Promise<void> {
-  if (envBootstrapDone) return
+function banner(lines: string[]) {
+  const w = Math.max(...lines.map((l) => l.length))
+  const bar = "=".repeat(w + 4)
+  console.log(["", bar, ...lines.map((l) => `| ${l.padEnd(w)} |`), bar, ""].join("\n"))
+}
+
+/**
+ * Makes sure an admin exists. Runs at server start (instrumentation.ts) and lazily on first contact.
+ *  1. INITIAL_ADMIN_USER / INITIAL_ADMIN_PASSWORD, if set, create that admin.
+ *  2. Otherwise, unless AUTH_STARTUP_ADMIN=false, an admin named "admin" is created with a random
+ *     password that is printed once to this terminal (it is only stored as a hash).
+ * Does nothing when an admin already exists. With AUTH_STARTUP_ADMIN=false the "Get Started" screen creates the owner.
+ */
+export async function ensureStartupAdmin(): Promise<void> {
+  if (g.__capStartupAdminDone) return
   const cfg = getAuthConfig()
-  if (!cfg.initialAdminUser || !cfg.initialAdminPassword) {
-    envBootstrapDone = true
-    return
-  }
   try {
-    if (await needsSetup()) {
+    if (!(await needsSetup())) {
+      g.__capStartupAdminDone = true
+      return
+    }
+    if (cfg.initialAdminUser && cfg.initialAdminPassword) {
       await createInitialAdmin(cfg.initialAdminUser, cfg.initialAdminPassword)
       console.log(`[auth] created initial admin "${cfg.initialAdminUser}" from INITIAL_ADMIN_USER`)
+    } else if (cfg.startupAdmin) {
+      const password = randomBytes(18).toString("base64url")
+      const username = "admin"
+      await createInitialAdmin(username, password)
+      banner([
+        "CAPlayground: first start, admin account created",
+        "",
+        `  username: ${username}`,
+        `  password: ${password}`,
+        "",
+        "This password is shown only once. Sign in, then change it under",
+        "Account & Security. (Set AUTH_STARTUP_ADMIN=false to use the",
+        "Get Started screen instead.)",
+      ])
     }
-    envBootstrapDone = true
+    g.__capStartupAdminDone = true
   } catch (e) {
-    if (e instanceof AuthError && e.status === 409) envBootstrapDone = true
-    else console.error("[auth] INITIAL_ADMIN bootstrap failed:", (e as Error).message)
+    if (e instanceof AuthError && e.status === 409) g.__capStartupAdminDone = true // another instance won the race
+    else console.error("[auth] startup admin creation failed:", (e as Error).message)
   }
 }
+
+/** Kept for the lazy call sites. */
+export const ensureInitialAdminFromEnv = ensureStartupAdmin

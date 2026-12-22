@@ -13,7 +13,10 @@ policies, so the public anon key cannot read them.
 3b. Windows: double-click `Start-CAPlayground.bat` (repo root). It runs `scripts/windows/run-from-source.js`: `npm ci` when
    `package-lock.json` changed, a rebuild when the commit changed, then `server.mjs` on `0.0.0.0:3000`. Put the Supabase keys and any
    auth variables in `apps/web/.env.local` first. Opened from that PC you are the local admin; other devices must sign in.
-4. Open `/`: with no admin yet, "Get Started" creates the owner (or set `INITIAL_ADMIN_USER` / `INITIAL_ADMIN_PASSWORD`).
+4. On start, if no admin exists the server creates one named `admin` with a random password and prints it once in the terminal
+   (it is stored only as a hash). Use `INITIAL_ADMIN_USER` / `INITIAL_ADMIN_PASSWORD` to choose your own instead, or
+   `AUTH_STARTUP_ADMIN=false` to create the owner on the "Get Started" screen. Lost the password? Open the app from the server PC
+   (localhost bypass) and reset it on the Users page.
 
 ## Design notes
 - Passwords: scrypt N=2^17 r=8 p=1 (~128 MiB, ~0.3 s). Passkeys: `@simplewebauthn/server` v14, discoverable, user verification required.
@@ -60,9 +63,10 @@ Because the proxy adds forwarding headers, requests through it never get the loc
 7. Restricted download: as a user whose groups lack the tag, `GET /api/wallpapers/file?id=<id>` returns 403 and a `download_denied` row appears.
 
 ## Server-side project storage
-Set `PROJECTS_DIR` (the Windows launcher defaults it to `projects-data/` in the repo root) and projects live on the server in
+Set `PROJECTS_DIR` (the Windows launcher takes it from `projects.txt` in the repo root, created on first run; the word `browser` there turns it off) and projects live on the server in
 `<PROJECTS_DIR>/<account id>/<project id>/` (`meta.json` plus the project's files), one folder per account; the localhost-bypass
 admin uses `local/`. Accounts cannot see each other's projects. Paths are validated (no `..`, absolute or backslash paths), writes
-are atomic (temp file + rename) and each file is capped by `PROJECT_MAX_FILE_MB` (default 256). The first time a browser loads the
+are atomic (temp file + rename) and each file is capped by `PROJECT_MAX_FILE_MB` (default 256). A folder written by the older single-user layout (`<root>/<projectId>/meta.json`) is adopted by the localhost admin: those
+project folders are moved into `<root>/local/`. The first time a browser loads the
 projects list it copies its existing browser projects to the server (the local copy is kept). API: `/api/store/*`.
 Unset `PROJECTS_DIR` to go back to browser storage.

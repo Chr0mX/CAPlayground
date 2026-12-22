@@ -34,4 +34,6 @@ next-env.d.ts
 # environment variables
 .env.local
 **/.env.local
-projects-data/
+
+projects.txt
+library.txt
