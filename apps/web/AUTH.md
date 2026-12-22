@@ -10,6 +10,9 @@ policies, so the public anon key cannot read them.
 3. `bun install && bun run build && bun run start` (dev: `bun run dev`). Both use `server.mjs`, which records the real
    socket peer (Next fills `X-Forwarded-*` itself, so the bypass cannot be decided from headers alone).
    `start:next` / `dev:next` skip it: no localhost bypass and client IPs log as `unknown` unless `TRUST_PROXY` applies.
+3b. Windows: double-click `Start-CAPlayground.bat` (repo root). It runs `scripts/windows/run-from-source.js`: `npm ci` when
+   `package-lock.json` changed, a rebuild when the commit changed, then `server.mjs` on `0.0.0.0:3000`. Put the Supabase keys and any
+   auth variables in `apps/web/.env.local` first. Opened from that PC you are the local admin; other devices must sign in.
 4. Open `/`: with no admin yet, "Get Started" creates the owner (or set `INITIAL_ADMIN_USER` / `INITIAL_ADMIN_PASSWORD`).
 
 ## Design notes
