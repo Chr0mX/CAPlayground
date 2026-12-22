@@ -39,4 +39,4 @@ projects.txt
 library.txt
 caplayground.txt
 projects-data/
-caplayground.env
+caplayground.local.env

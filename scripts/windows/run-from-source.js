@@ -11,13 +11,10 @@ const path = require('path');
 
 const repo = path.resolve(__dirname, '..', '..');
 
-// Settings file: caplayground.env in the repo root (created from caplayground.env.example on first run).
-// Real environment variables win over it. Loaded before anything reads PORT or the build runs.
+// Settings: caplayground.env (committed, safe defaults) and caplayground.local.env (private, git-ignored: secrets and
+// per-PC overrides, wins over the first). Real environment variables win over both. Loaded before anything reads PORT.
 const cfgFile = path.join(repo, 'caplayground.env');
-if (!fs.existsSync(cfgFile)) {
-  try { fs.copyFileSync(path.join(repo, 'caplayground.env.example'), cfgFile); console.log('Created caplayground.env (your settings file).'); } catch {}
-}
-const cfg = require('./../load-config.cjs').loadConfig(cfgFile);
+const cfg = require('./../load-config.cjs').loadConfig();
 const web = path.join(repo, 'apps', 'web');
 const PORT = Number(process.env.PORT || 3000);
 const isWin = process.platform === 'win32';
@@ -124,7 +121,7 @@ const child = spawn(process.execPath, [path.join(web, 'server.mjs')], { cwd: web
 const lan = Object.values(os.networkInterfaces()).flat().filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a.address);
 console.log(`\nCAPlayground on this PC:  http://127.0.0.1:${PORT}`);
 for (const ip of lan) console.log(`On your network:          http://${ip}:${PORT}`);
-console.log(`Settings file:            ${cfgFile}`);
+console.log(`Settings:                 ${cfgFile}  (private overrides: caplayground.local.env)`);
 console.log(`Accounts:                 ${(env.NEXT_PUBLIC_SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY && env.AUTH_STORAGE !== 'local') ? 'Supabase' : 'local database (' + env.AUTH_DB_PATH + ')'}`);
 console.log(`Data folder:              ${dataRoot ? dataRoot + '  (projects, imports, user imports)' : 'off (projects stay in each browser)'}`);
 console.log('Opened from this PC (127.0.0.1) you are the local admin without signing in; every other device must sign in.');

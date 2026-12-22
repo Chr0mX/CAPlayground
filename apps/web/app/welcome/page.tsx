@@ -45,6 +45,10 @@ export default function WelcomePage() {
             Log In
           </Button>
         </div>
+        <p className="text-sm text-muted-foreground">
+          First time here? <strong className="font-semibold text-foreground">Get Started</strong> explains how access works. Already have an account?{" "}
+          <strong className="font-semibold text-foreground">Log In</strong>.
+        </p>
       </div>
 
       <AuthDialog open={open} onOpenChange={setOpen} initialView={view} />

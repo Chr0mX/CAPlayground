@@ -1,11 +1,14 @@
 'use strict';
-// Reads caplayground.env (repo root): KEY=VALUE per line, # starts a comment, optional "quotes" around the value.
+// Reads caplayground.local.env (private, git-ignored: secrets and per-PC overrides) and then caplayground.env (committed,
+// safe defaults), both in the repo root: KEY=VALUE per line, # starts a comment, optional "quotes" around the value.
 // Values are taken literally (no escape processing), so Windows paths like D:\GitHub\CAPlayground work as written.
 // Variables that are already set in the real environment win over the file.
 const fs = require('fs');
 const path = require('path');
 
-const FILE = path.join(__dirname, '..', 'caplayground.env');
+const ROOT = path.join(__dirname, '..');
+const FILE = path.join(ROOT, 'caplayground.env');
+const LOCAL_FILE = path.join(ROOT, 'caplayground.local.env');
 
 function parse(text) {
   const out = {};
@@ -24,14 +27,19 @@ function parse(text) {
   return out;
 }
 
-function loadConfig(file = FILE) {
-  let values = {};
-  try { values = parse(fs.readFileSync(file, 'utf8')); } catch { return { file, found: false, applied: [] }; }
+// The first file to set a variable wins: real environment > caplayground.local.env > caplayground.env.
+function loadConfig(files = [LOCAL_FILE, FILE]) {
   const applied = [];
-  for (const [k, v] of Object.entries(values)) {
-    if (process.env[k] === undefined || process.env[k] === '') { process.env[k] = v; applied.push(k); }
+  const found = [];
+  for (const file of files) {
+    let values;
+    try { values = parse(fs.readFileSync(file, 'utf8')); } catch { continue; }
+    found.push(file);
+    for (const [k, v] of Object.entries(values)) {
+      if (process.env[k] === undefined || process.env[k] === '') { process.env[k] = v; applied.push(k); }
+    }
   }
-  return { file, found: true, applied };
+  return { file: found.join(', '), found: found.length > 0, applied };
 }
 
-module.exports = { loadConfig, parse, FILE };
+module.exports = { loadConfig, parse, FILE, LOCAL_FILE };
