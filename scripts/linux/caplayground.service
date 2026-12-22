@@ -1,0 +1,25 @@
+# systemd unit for CAPlayground. Copy to /etc/systemd/system/caplayground.service, adjust the three paths/user below, then:
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now caplayground
+#   journalctl -u caplayground -f        <- the first-start admin password is printed here, once
+#
+# The first start installs dependencies and builds (a few minutes); later starts only rebuild when the code changed.
+# The user needs write access to the checkout (node_modules, apps/web/.next) and to the data folder (projects-data by default).
+[Unit]
+Description=CAPlayground
+After=network.target
+
+[Service]
+Type=simple
+User=caplayground
+WorkingDirectory=/opt/CAPlayground
+ExecStart=/opt/CAPlayground/start-caplayground.sh
+Environment=NODE_ENV=production
+Restart=on-failure
+RestartSec=5
+# Stop the server cleanly so project files are never left half written.
+KillSignal=SIGTERM
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

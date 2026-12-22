@@ -36,6 +36,16 @@ It is based on the open-source [CAPlayground](https://github.com/CAPlayground/CA
 
 Double-click `Start-CAPlayground.bat`. It installs dependencies, builds when the code changed, starts the server on port 3000 and opens the browser.
 
+### Linux server
+
+```bash
+./start-caplayground.sh
+```
+
+The same one-step start as the Windows launcher, without opening a browser: it installs dependencies when `package-lock.json` changed, rebuilds when the code changed, and serves on `0.0.0.0:3000` (change `PORT` in `caplayground.env`). Stop it with Ctrl+C or `SIGTERM`.
+
+To keep it running after you log out, use the systemd unit in `scripts/linux/caplayground.service` (copy it to `/etc/systemd/system/`, set the user and paths, then `sudo systemctl enable --now caplayground`). Read the first-start admin password with `journalctl -u caplayground`. Put a reverse proxy in front for HTTPS; see [`apps/web/AUTH.md`](apps/web/AUTH.md).
+
 ### Any platform
 
 ```bash

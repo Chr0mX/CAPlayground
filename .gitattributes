@@ -1,0 +1,4 @@
+# Keep scripts runnable when checked out on Windows (CRLF would break the #!/usr/bin/env sh line) and the .bat working.
+*.sh text eol=lf
+*.service text eol=lf
+*.bat text eol=crlf
