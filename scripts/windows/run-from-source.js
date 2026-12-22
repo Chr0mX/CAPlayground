@@ -56,19 +56,33 @@ if (readStamp(buildStamp) !== commit || !fs.existsSync(path.join(web, '.next', '
 }
 
 const env = { ...process.env, PORT: String(PORT), HOST: '0.0.0.0' };
-// Server-side project storage. Folder = PROJECTS_DIR if set, else the first line of projects.txt (repo root, not
-// committed, created on first run), where the word "browser" keeps projects in each browser instead.
-// Existing projects in a folder written by the older single-user layout are adopted by the local admin.
-const projFile = path.join(repo, 'projects.txt');
-if (!env.PROJECTS_DIR) {
-  if (!fs.existsSync(projFile)) {
-    const def = isWin && fs.existsSync('D:\\') ? 'D:\\CAPlayground Projects' : path.join(os.homedir(), 'Documents', 'CAPlayground Projects');
-    fs.writeFileSync(projFile, '# Folder where CAPlayground saves projects on this PC (one sub-folder per account).\r\n# One path per line; lines starting with # are ignored. Write browser to keep projects in browser storage.\r\n' + def + '\r\n');
+// Data root for server-side storage, one tidy folder:
+//   <root>\projects\<project id>   projects, shared by every account
+//   <root>\imports                   .tendies library (read-only; drop files here)
+//   <root>\user imports              .tendies / .ca / .zip files imported through the editor
+// Root = CAPLAYGROUND_DIR, else the first line of caplayground.txt (repo root, not committed, created on first run;
+// the word "browser" there keeps projects in browser storage instead).
+const rootFile = path.join(repo, 'caplayground.txt');
+if (!env.CAPLAYGROUND_DIR && !env.PROJECTS_DIR) {
+  if (!fs.existsSync(rootFile)) {
+    const def = isWin && fs.existsSync('D:\\') ? 'D:\\caplayground' : path.join(os.homedir(), 'Documents', 'caplayground');
+    fs.writeFileSync(rootFile, '# Folder where CAPlayground keeps its data (projects, imports, user imports).\r\n# One path per line; lines starting with # are ignored. Write browser to keep projects in browser storage.\r\n' + def + '\r\n');
   }
-  const projLine = readStamp(projFile).split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.startsWith('#'));
-  if (projLine && projLine.toLowerCase() !== 'browser') env.PROJECTS_DIR = projLine.replace(/^"(.*)"$/, '$1');
+  const rootLine = readStamp(rootFile).split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.startsWith('#'));
+  if (rootLine && rootLine.toLowerCase() !== 'browser') env.CAPLAYGROUND_DIR = rootLine.replace(/^"(.*)"$/, '$1');
 }
-if (env.PROJECTS_DIR) { try { fs.mkdirSync(env.PROJECTS_DIR, { recursive: true }); } catch {} }
+// Older locations whose projects are moved into <root>\projects once: projects.txt (older launcher) and ./projects-data.
+const legacy = [];
+try {
+  const pl = readStamp(path.join(repo, 'projects.txt')).split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.startsWith('#'));
+  if (pl && pl.toLowerCase() !== 'browser') legacy.push(pl.replace(/^"(.*)"$/, '$1'));
+} catch {}
+legacy.push(path.join(repo, 'projects-data'));
+if (legacy.length) env.CAP_LEGACY_PROJECTS_DIRS = legacy.join(path.delimiter);
+const dataRoot = env.CAPLAYGROUND_DIR || (env.PROJECTS_DIR ? path.dirname(env.PROJECTS_DIR) : '');
+if (dataRoot) {
+  for (const d of ['projects', 'imports', 'user imports']) { try { fs.mkdirSync(path.join(dataRoot, d), { recursive: true }); } catch {} }
+}
 
 // 4. Free the port if an earlier run of this checkout is still holding it; never touch other programs.
 if (isWin) {
@@ -97,7 +111,7 @@ const child = spawn(process.execPath, [path.join(web, 'server.mjs')], { cwd: web
 const lan = Object.values(os.networkInterfaces()).flat().filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a.address);
 console.log(`\nCAPlayground on this PC:  http://127.0.0.1:${PORT}`);
 for (const ip of lan) console.log(`On your network:          http://${ip}:${PORT}`);
-console.log(`Projects folder:          ${env.PROJECTS_DIR || 'off (projects stay in each browser)'}`);
+console.log(`Data folder:              ${dataRoot ? dataRoot + '  (projects, imports, user imports)' : 'off (projects stay in each browser)'}`);
 console.log('Opened from this PC (127.0.0.1) you are the local admin without signing in; every other device must sign in.');
 console.log('First run on a new database: use "Get Started" to create the admin. Close this window or press Ctrl+C to stop.\n');
 if (isWin && !process.env.CAP_NO_BROWSER) spawn('cmd', ['/c', 'start', '', `http://127.0.0.1:${PORT}`], { stdio: 'ignore', detached: true }).unref();
