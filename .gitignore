@@ -31,15 +31,24 @@ next-env.d.ts
 .DS_Store
 **/.DS_Store
 
-# environment variables
-.env.local
-**/.env.local
+# environment variables (may hold secrets): every .env file at any depth, except the committed .env.example templates
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
 
 projects.txt
 library.txt
 caplayground.txt
-projects-data/
 caplayground.local.env
+
+# server-side data folder: projects, imports, user imports and the accounts database, everything inside it
+projects-data/
+**/projects-data/
+project-data/
+**/project-data/
 # test artifacts and local databases (password hashes, sessions): never commit
 shots/
 **/shots/
