@@ -58,3 +58,4 @@ auth-data/
 *.sqlite-wal
 *.sqlite-shm
 *.sqlite3
+/projects-data
