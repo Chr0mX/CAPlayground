@@ -21,6 +21,18 @@ if (existsSync(loader)) {
   if (r.found) console.log(`> settings: ${r.file}${r.applied.length ? ` (${r.applied.length} applied)` : ""}`)
 }
 
+// Data folder default, the same as the Windows launcher's: <repo>/projects-data (projects, imports, accounts).
+// "browser" keeps projects in each browser; accounts then still need a folder for auth.sqlite.
+if (existsSync(loader) && !process.env.PROJECTS_DIR) {
+  const repoRoot = fileURLToPath(new URL("../../", import.meta.url))
+  const fallback = `${repoRoot}projects-data`
+  if (!process.env.CAPLAYGROUND_DIR) process.env.CAPLAYGROUND_DIR = fallback
+  if (process.env.CAPLAYGROUND_DIR.toLowerCase() === "browser") {
+    delete process.env.CAPLAYGROUND_DIR
+    process.env.AUTH_DB_PATH ||= `${fallback}/auth.sqlite`
+  }
+}
+
 const dev = process.argv.includes("--dev") || process.env.NODE_ENV === "development"
 const hostname = process.env.HOST || "0.0.0.0"
 const port = Number.parseInt(process.env.PORT || "3000", 10)
