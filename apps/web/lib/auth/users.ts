@@ -168,3 +168,18 @@ export async function setUserGroups(userId: string, groupIds: string[]) {
 export async function recordLogin(userId: string, ip: string) {
   await db().from("auth_users").update({ last_login_at: new Date().toISOString(), last_login_ip: ip.slice(0, 64) }).eq("id", userId)
 }
+
+const gp = globalThis as unknown as { __capPrimaryAdmin?: { at: number; id: string | null } }
+
+/** The earliest-created enabled admin; the localhost admin shares this account's project folder. Cached 30 s. */
+export async function primaryAdminId(): Promise<string | null> {
+  const c = gp.__capPrimaryAdmin
+  if (c && Date.now() - c.at < 30_000) return c.id
+  let id: string | null = null
+  try {
+    const res = await db().from("auth_users").select("id").eq("role", "admin").eq("disabled", false).order("created_at", { ascending: true }).limit(1)
+    id = ((res.data as { id: string }[] | null)?.[0]?.id) ?? null
+  } catch {}
+  gp.__capPrimaryAdmin = { at: Date.now(), id }
+  return id
+}

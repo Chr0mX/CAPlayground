@@ -4,6 +4,7 @@ import path from "node:path"
 import { randomBytes } from "node:crypto"
 import { Readable } from "node:stream"
 import { AuthError } from "@/lib/auth/db"
+import { primaryAdminId } from "@/lib/auth/users"
 
 /**
  * Per-user project storage on disk. Layout (same shape the browser OPFS backend uses):
@@ -23,7 +24,8 @@ export interface ProjectMeta {
 }
 
 export const TEXT_EXT = /\.(caml|xml|plist|json|txt|md|svg)$/i
-const ID_RE = /^[A-Za-z0-9_-]{1,64}$/
+// Same shape the older single-user store accepted, so its folders keep working.
+const ID_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/
 const USER_RE = /^[A-Za-z0-9_-]{1,64}$/
 const MAX_SEGMENT = 200
 
@@ -37,8 +39,16 @@ export function maxFileBytes(): number {
   return (Number.isFinite(mb) && mb > 0 ? mb : 256) * 1024 * 1024
 }
 
-export function userKeyFor(userId: string, bypass: boolean): string {
-  return bypass ? "local" : userId
+/**
+ * Whose folder a request uses: the account id, except the localhost-bypass admin, who works in the
+ * primary admin account's folder (so "me at the PC" and "me signed in from my phone" see the same
+ * projects), or in "local" while no admin account exists.
+ */
+export async function ownerKey(auth: { user: { id: string }; bypass: boolean }): Promise<string> {
+  if (!auth.bypass) return auth.user.id
+  const key = (await primaryAdminId()) ?? "local"
+  await adoptLegacyProjects(key)
+  return key
 }
 
 function requireRoot(): string {
@@ -86,42 +96,55 @@ async function atomicWriteText(file: string, text: string) {
 }
 
 /**
- * A projects folder written by the single-user layout (<root>/<projectId>/meta.json, as the
- * fix/import-arbitrary-ca-bundles branch does) is adopted by the localhost admin: each such project
- * folder is moved (renamed, not copied) to <root>/local/<projectId>. Runs once per process.
+ * Adopts projects that predate per-account folders into `target` (the localhost admin's folder):
+ *  - the older single-user layout, <root>/<projectId>/meta.json (as the fix/import-arbitrary-ca-bundles
+ *    branch writes it), and
+ *  - <root>/local/<projectId> when `target` is a real account.
+ * Folders are moved (renamed, never copied or deleted) and an existing project of the same id is left alone.
+ * Runs once per target per process.
  */
-let adopted = false
-async function adoptLegacyProjects() {
-  if (adopted) return
-  adopted = true
+const adoptedFor = new Set<string>()
+async function adoptLegacyProjects(target: string) {
+  if (adoptedFor.has(target)) return
+  adoptedFor.add(target)
   const root = requireRoot()
+  const jobs: { from: string; id: string }[] = []
   let names: string[] = []
   try {
     names = await readdir(root)
   } catch {
     return
   }
-  let moved = 0
   for (const n of names) {
-    if (!ID_RE.test(n) || n === "local") continue
+    if (!ID_RE.test(n) || n === "local" || n === target) continue
     try {
       await stat(path.join(root, n, "meta.json"))
-    } catch {
-      continue
-    }
+      jobs.push({ from: path.join(root, n), id: n })
+    } catch {}
+  }
+  if (target !== "local") {
     try {
-      await mkdir(path.join(root, "local"), { recursive: true })
-      await rename(path.join(root, n), path.join(root, "local", n))
+      for (const n of await readdir(path.join(root, "local"))) {
+        if (ID_RE.test(n)) jobs.push({ from: path.join(root, "local", n), id: n })
+      }
+    } catch {}
+  }
+  let moved = 0
+  for (const j of jobs) {
+    const dest = path.join(root, target, j.id)
+    try {
+      await mkdir(path.join(root, target), { recursive: true })
+      try { await stat(dest); continue } catch {}
+      await rename(j.from, dest)
       moved++
     } catch (e) {
-      console.error(`[store] could not adopt legacy project "${n}":`, (e as Error).message)
+      console.error(`[store] could not adopt project "${j.id}":`, (e as Error).message)
     }
   }
-  if (moved) console.log(`[store] moved ${moved} existing project(s) from ${root} into ${path.join(root, "local")} (owned by the localhost admin)`)
+  if (moved) console.log(`[store] moved ${moved} existing project(s) into ${path.join(root, target)}`)
 }
 
 export async function listProjects(userKey: string): Promise<ProjectMeta[]> {
-  if (userKey === "local") await adoptLegacyProjects()
   const dir = userDir(userKey)
   let names: string[] = []
   try {

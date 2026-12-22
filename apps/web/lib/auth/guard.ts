@@ -108,9 +108,9 @@ const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"])
  * (on top of the same-origin check the middleware already did), and maps AuthError to JSON.
  */
 export function handle(opts: Opts, fn: (c: HandlerCtx) => Promise<Response>) {
-  return async (req: NextRequest, routeCtx?: { params?: Promise<Record<string, string>> }): Promise<Response> => {
+  return async (req: NextRequest, routeCtx: { params: Promise<any> }): Promise<Response> => {
     try {
-      const params = (await routeCtx?.params) ?? {}
+      const params: Record<string, string> = (await routeCtx?.params) ?? {}
       const ip = getClientIp(req.headers)
       const userAgent = req.headers.get("user-agent")
       let auth: AuthContext | null = null
