@@ -52,9 +52,10 @@ export type EditorContextValue = {
   savingStatus: 'idle' | 'saving' | 'saved' | 'error';
   lastSavedAt?: number;
   /** Set while the last save failed. status 401 = signed out, 403 = security check, 413 = file too large. */
-  saveError: { message: string; status?: number } | null;
+  saveError: { message: string; status?: number; reload?: boolean } | null;
   retrySave: () => Promise<void>;
-  flushPersist: () => Promise<void>;
+  /** Saves unsaved changes now; `force` writes even when nothing changed (manual save, export). */
+  flushPersist: (force?: boolean) => Promise<void>;
   cleanupAssets: () => Promise<void>;
   addTextLayer: () => void;
   addImageLayer: (src?: string) => void;
@@ -112,7 +113,7 @@ export function EditorProvider({
 }) {
   const [doc, setDoc] = useState<ProjectDocument | null>(null);
   const [savingStatus, setSavingStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
-  const [saveError, setSaveError] = useState<{ message: string; status?: number } | null>(null);
+  const [saveError, setSaveError] = useState<{ message: string; status?: number; reload?: boolean } | null>(null);
   const dirtyRef = useRef(false); // edits not yet confirmed saved (also covers in-flight and failed saves)
   const seqRef = useRef(0);
   const retryTimerRef = useRef<number | null>(null);
@@ -145,9 +146,18 @@ export function EditorProvider({
     futureRef.current = [];
   }, []);
 
+  // Set when the stored project could not be read completely. What is on screen then is missing content, and saving
+  // it would replace the good copy, so nothing is written or cleaned up until the page is reloaded.
+  const loadFailedRef = useRef(false);
+  const showLoadFailed = useCallback(() => {
+    setSaveError({ message: "This project did not load completely, so nothing will be saved over it. Reload the page to try again.", reload: true });
+    setSavingStatus('error');
+  }, []);
+
   useEffect(() => {
     if (doc !== null) return;
     const fixedStates = ["Locked", "Unlock", "Sleep"] as const;
+    let loadProblem = false;
     (async () => {
       try {
         const proj = await getProject(projectId);
@@ -212,6 +222,10 @@ export function EditorProvider({
                 camlHeaderComments = commentMatch[1].trim();
               }
               const { parseCAML, parseStates, parseStateOverrides, parseWallpaperParallaxGroups } = await import("@/lib/ca/caml");
+              // A cut-off file parses partly and without an exception.
+              if (new DOMParser().parseFromString(camlContent, 'application/xml').getElementsByTagName('parsererror').length) {
+                throw new Error(`${caFolder}/main.caml is not valid XML`);
+              }
               const root = parseCAML(camlContent);
               if (root) {
                 const rootLayer = root as any;
@@ -224,7 +238,10 @@ export function EditorProvider({
                   wallpaperParallaxGroups = parseWallpaperParallaxGroups(main.data);
                 }
               }
-            } catch { }
+            } catch (e) {
+              console.error(`[editor] could not read ${caFolder}/main.caml:`, e);
+              loadProblem = true;
+            }
           }
           if (!main && isGyro) {
             layers.push({
@@ -391,7 +408,14 @@ export function EditorProvider({
           skipPersistRef.current = true;
           setDoc(initial);
         }
-      } catch {
+        if (loadProblem) {
+          loadFailedRef.current = true;
+          showLoadFailed();
+        }
+      } catch (e) {
+        console.error('[editor] could not load the project:', e);
+        loadFailedRef.current = true;
+        showLoadFailed();
         skipPersistRef.current = true;
         const emptyDoc: CADoc = { layers: [], selectedId: null, states: ["Locked", "Unlock", "Sleep"], activeState: 'Base State', stateOverrides: {}, appearanceSplit: false, appearanceMode: 'light' };
         setDoc({
@@ -413,7 +437,7 @@ export function EditorProvider({
         });
       }
     })();
-  }, [doc, projectId, initialMeta.id, initialMeta.name, initialMeta.width, initialMeta.height, initialMeta.background]);
+  }, [doc, projectId, initialMeta.id, initialMeta.name, initialMeta.width, initialMeta.height, initialMeta.background, showLoadFailed]);
 
   const describeSaveError = (e: unknown): { message: string; status?: number } => {
     const status = typeof (e as any)?.status === 'number' ? ((e as any).status as number) : undefined;
@@ -437,6 +461,10 @@ export function EditorProvider({
   const doSave = useCallback((snapshot?: ProjectDocument): Promise<void> => {
     const snap = snapshot ?? doc;
     if (!snap) return Promise.resolve();
+    if (loadFailedRef.current) {
+      showLoadFailed();
+      return Promise.resolve();
+    }
     const seq = seqRef.current;
     setSavingStatus('saving');
     const p = writeToIndexedDB(snap)
@@ -461,7 +489,7 @@ export function EditorProvider({
       });
     lastSavePromiseRef.current = p;
     return p;
-  }, [doc, reportSaveError]);
+  }, [doc, reportSaveError, showLoadFailed]);
   doSaveRef.current = () => doSave();
 
   /** Stores an imported asset; on failure it is remembered and re-sent with the next save instead of being dropped. */
@@ -484,11 +512,13 @@ export function EditorProvider({
   }, []);
   const flushPersistRef = useRef<() => Promise<void>>(() => Promise.resolve());
 
-  const flushPersist = useCallback(async () => {
+  const flushPersist = useCallback(async (force = false) => {
     if (saveTimerRef.current) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
+    // Leaving the page or switching apps must not rewrite a project that was not changed.
+    if (!force && !dirtyRef.current && pendingAssetsRef.current.size === 0) return;
     await doSave();
   }, [doSave]);
   flushPersistRef.current = flushPersist;
@@ -656,7 +686,8 @@ export function EditorProvider({
   }, [projectId]);
 
   const cleanupAssets = useCallback(async () => {
-    if (!doc) return;
+    // With layers missing, every image would look unused and be deleted.
+    if (!doc || loadFailedRef.current) return;
     const projectName = doc.meta.name;
     const isGyro = doc.meta.gyroEnabled ?? false;
     const caKeys: Array<"background" | "floating" | "wallpaper"> = isGyro

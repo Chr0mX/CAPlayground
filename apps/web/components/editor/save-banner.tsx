@@ -40,6 +40,7 @@ export function SaveBanner() {
           variant="outline"
           disabled={retrying}
           onClick={async () => {
+            if (saveError.reload) return window.location.reload()
             setRetrying(true)
             try {
               await retrySave()
@@ -48,7 +49,7 @@ export function SaveBanner() {
             }
           }}
         >
-          {retrying ? "Retrying..." : "Retry now"}
+          {saveError.reload ? "Reload" : retrying ? "Retrying..." : "Retry now"}
         </Button>
       </div>
       <AuthDialog

@@ -4,6 +4,7 @@ import { blendModes } from '../blending';
 import { Filter, SupportedFilterTypes } from '../filters';
 import { CAML_NS } from './serialize/serializeCAML';
 import { radToDeg } from '../utils';
+import { newId } from './new-id';
 
 function attr(node: Element, name: string): string | undefined {
   const v = node.getAttribute(name);
@@ -225,6 +226,8 @@ export function parseCAML(xml: string): AnyLayer | null {
   const caml = doc.getElementsByTagNameNS(CAML_NS, 'caml')[0] || doc.documentElement;
   if (!caml) return null;
   let root = caml.getElementsByTagNameNS(CAML_NS, 'CALayer')[0];
+  // A document with no layers at all (the app writes such placeholders) is empty, not an error.
+  if (!root) return null;
   if (root.id === '__capRootLayer__') root = root.getElementsByTagNameNS(CAML_NS, 'CALayer')[0];
   if (!root) return null;
   return parseCALayer(root);
@@ -255,7 +258,7 @@ export function parseStates(xml: string): string[] {
 }
 
 function parseLayerBase(el: Element): LayerBase {
-  const id = attr(el, 'id') || crypto.randomUUID();
+  const id = attr(el, 'id') || newId();
   const name = attr(el, 'name') || 'Layer';
   const bounds = parseNumberList(attr(el, 'bounds'));
   const position = parseNumberList(attr(el, 'position'));
@@ -600,7 +603,7 @@ function parseCAEmitterLayer(el: Element): AnyLayer {
         }
       }
       const newCell = new CAEmitterCell();
-      newCell.id = String(attr(c, 'id') || crypto.randomUUID());
+      newCell.id = String(attr(c, 'id') || newId());
       newCell.src = imageSrc;
       const defaultCell = new CAEmitterCell();
       const parseNum = (key: keyof CAEmitterCell) => {

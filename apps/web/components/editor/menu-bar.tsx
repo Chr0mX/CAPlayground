@@ -204,7 +204,7 @@ export function MenuBar({ projectId, showLeft = true, showRight = true, toggleLe
           {showManualSave ? (
             <button
               className="text-xs px-2 py-0.5 rounded-full border border-muted-foreground/50 text-muted-foreground cursor-pointer hover:border-muted-foreground transition-colors"
-              onClick={async () => { await flushPersist(); setShowManualSave(false); }}
+              onClick={async () => { await flushPersist(true); setShowManualSave(false); }}
               title="Save now"
             >
               Manual Save

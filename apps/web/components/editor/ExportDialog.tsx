@@ -125,7 +125,7 @@ export function ExportDialog() {
     try {
       if (!doc) return false;
       try {
-        await flushPersist();
+        await flushPersist(true);
         await cleanupAssets(); // Remove orphaned asset files before export
       } catch { }
       const proj = await getProject(doc.meta.id);
@@ -211,7 +211,7 @@ export function ExportDialog() {
       setExportingTendies(true);
       if (!doc) return false;
       try {
-        await flushPersist();
+        await flushPersist(true);
         await cleanupAssets();
       } catch { }
       const proj = await getProject(doc.meta.id);
