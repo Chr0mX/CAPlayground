@@ -1,6 +1,8 @@
 import { CAProjectBundle, AnyLayer } from './types';
 import { parseCAML, parseStates, parseStateOverrides, parseStateTransitions, parseWallpaperParallaxGroups } from './caml';
 import { serializeCAML } from './serialize/serializeCAML';
+import { newId } from './new-id';
+import { bplistStrings, isBinaryPlist } from './bplist';
 
 const INDEX_XML_BASENAME = 'index.xml';
 const DEFAULT_SCENE = 'main.caml';
@@ -427,7 +429,7 @@ export async function unpackCA(file: Blob): Promise<CAProjectBundle> {
   } catch { }
 
   const project = {
-    id: crypto.randomUUID(),
+    id: newId(),
     name: 'Imported Project',
     width: Math.max(0, root.size.w),
     height: Math.max(0, root.size.h),
@@ -459,14 +461,15 @@ export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
     const plistPath = paths.find(p => p.toLowerCase().endsWith('wallpaper.plist'));
     if (plistPath) {
       const plistEntry = zip.file(plistPath);
-      const xml = plistEntry ? await plistEntry.async('string') : null;
-      if (xml) {
-        const parser = new DOMParser();
-        const doc = parser.parseFromString(xml, 'application/xml');
-        const stringEls = Array.from(doc.getElementsByTagName('string')) as Element[];
+      const bytes = plistEntry ? await plistEntry.async('uint8array') : null;
+      if (bytes) {
+        // Wallpapers made on or for iOS carry a binary plist; hand-written ones are often XML.
+        const strings = isBinaryPlist(bytes)
+          ? bplistStrings(bytes)
+          : Array.from(new DOMParser().parseFromString(new TextDecoder().decode(bytes), 'application/xml').getElementsByTagName('string'), (el) => el.textContent || '');
         const caNames: string[] = [];
-        for (const el of stringEls) {
-          const text = (el.textContent || '').trim();
+        for (const value of strings) {
+          const text = value.trim();
           if (!text.toLowerCase().endsWith('.ca')) continue;
           if (!caNames.includes(text)) caNames.push(text);
         }
