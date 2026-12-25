@@ -44,7 +44,7 @@ Double-click `Start-CAPlayground.bat`. It installs dependencies, builds when the
 
 The same one-step start as the Windows launcher, without opening a browser: it installs dependencies when `package-lock.json` changed, rebuilds when the code changed, and serves on `0.0.0.0:3000` (change `PORT` in `caplayground.env`). Stop it with Ctrl+C or `SIGTERM`.
 
-To keep it running after you log out, use the systemd unit in `scripts/linux/caplayground.service` (copy it to `/etc/systemd/system/`, set the user and paths, then `sudo systemctl enable --now caplayground`). Read the first-start admin password with `journalctl -u caplayground`. Put a reverse proxy in front for HTTPS; see [`apps/web/AUTH.md`](apps/web/AUTH.md).
+To keep it running after you log out, use the systemd unit in `scripts/linux/caplayground.service` (copy it to `/etc/systemd/system/`, set the user and paths, then `sudo systemctl enable --now caplayground`). Read the first-start admin password with `journalctl -u caplayground`. HTTPS is built in (below); to put it on a real domain name, use a reverse proxy, see [`apps/web/AUTH.md`](apps/web/AUTH.md).
 
 ### Any platform
 
@@ -55,6 +55,31 @@ npm run build && npm run start      # development: npm run dev
 ```
 
 Open http://localhost:3000. `npm run start` and `npm run dev` run `server.mjs`, which is needed for the localhost sign-in and for real client IPs in the Auth Log. `start:next` and `dev:next` run plain Next.js without it.
+
+### Phones and other computers (HTTPS)
+
+Over plain `http://192.168.…`, a browser holds back the private file system (OPFS) and `crypto.randomUUID`, so the editor warns and some imports fail. The server therefore also listens on HTTPS, port `3443`, with a self-signed certificate that it makes in `certs/` on first start, and again if the files are missing or damaged, the computer gets a new address or the certificate is within 30 days of running out. The terminal prints both links:
+
+```
+> HTTPS: https://192.168.1.20:3443
+> To trust it on a phone or another computer, open http://192.168.1.20:3000/ca.crt there and install it
+```
+
+On an iPhone or iPad:
+
+1. Open the `/ca.crt` link in Safari and tap **Allow**.
+2. In **Settings**, tap **Profile Downloaded**, then **Install**.
+3. In **Settings → General → About → Certificate Trust Settings**, switch on **CAPlayground on …**.
+4. Open the `https://` link and sign in again.
+
+Notes:
+
+- The certificate lasts about two years. When a new one is made, install `ca.crt` again. Give the computer a fixed address on your router so that this stays rare.
+- The key that signs the certificate is thrown away once it is made, so trusting `ca.crt` vouches for this one server certificate only. `certs/server.key` is the server's private key; `certs/` is not committed to git.
+- Projects kept in browser storage belong to the address they were made on. With server storage (the default) they are the same over both.
+- OPFS also needs iOS 26 or newer; older versions keep the warning over HTTPS too.
+- Passkeys need a domain name, so they do not work on an IP address.
+- If the page does not load from another device, allow port `3443` through the computer's firewall.
 
 ### First start
 
@@ -70,6 +95,7 @@ All settings live in `caplayground.env` in the repository root: safe defaults, c
 | Setting | Default | Meaning |
 |---|---|---|
 | `PORT` | `3000` | Port to listen on |
+| `HTTPS_PORT` | `3443` | Port for HTTPS with the self-made certificate; `off` to stop it |
 | `CAPLAYGROUND_DIR` | `projects-data` | Data folder (see below); `browser` keeps projects in each browser |
 | `AUTH_STORAGE` | `auto` | `auto`, `local` (SQLite file) or `supabase` |
 | `AUTH_STARTUP_ADMIN` | `true` | Create `admin` with a random password on first start |

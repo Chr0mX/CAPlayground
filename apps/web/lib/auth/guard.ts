@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server"
 import { SESSION_COOKIE, getAuthConfig } from "./config"
 import { AuthError } from "./db"
 import { logBypassOnce } from "./authlog"
-import { getClientIp, isLocalhostBypass, isSecureRequest } from "./net"
+import { getClientIp, isLocalhostBypass, isSecureRequest, readPeer } from "./net"
 import { resolveSession, safeEqual, type Role } from "./sessions"
 
 export interface AuthContext {
@@ -32,6 +32,15 @@ export function parseCookies(header: string | null): Record<string, string> {
 }
 
 /**
+ * The built-in HTTPS port (server-tls.mjs) has the same host name as the plain http one, and a browser does not let
+ * http replace a Secure cookie: with one name for both, signing in over http would silently fail on a device that
+ * had used https. A request through a TLS-terminating proxy is not affected and keeps the plain name.
+ */
+export function sessionCookieName(headers: Headers): string {
+  return readPeer(headers).tls ? `__Secure-${SESSION_COOKIE}` : SESSION_COOKIE
+}
+
+/**
  * Resolve who is making this request: a real session cookie first, otherwise the localhost bypass.
  * `/?preview_auth=1` skips the bypass (but not a real session) so the signed-out page can be viewed locally.
  */
@@ -39,7 +48,7 @@ export async function authenticate(req: Request): Promise<AuthContext | null> {
   const headers = req.headers
   const ip = getClientIp(headers)
   const userAgent = headers.get("user-agent")
-  const token = parseCookies(headers.get("cookie"))[SESSION_COOKIE]
+  const token = parseCookies(headers.get("cookie"))[sessionCookieName(headers)]
 
   if (token) {
     try {
@@ -75,7 +84,7 @@ export async function authenticate(req: Request): Promise<AuthContext | null> {
 }
 
 export function setSessionCookie(res: NextResponse, req: Request, token: string, maxAgeSec: number) {
-  res.cookies.set(SESSION_COOKIE, token, {
+  res.cookies.set(sessionCookieName(req.headers), token, {
     httpOnly: true,
     sameSite: "lax",
     secure: isSecureRequest(req.headers),
@@ -85,7 +94,7 @@ export function setSessionCookie(res: NextResponse, req: Request, token: string,
 }
 
 export function clearSessionCookie(res: NextResponse, req: Request) {
-  res.cookies.set(SESSION_COOKIE, "", {
+  res.cookies.set(sessionCookieName(req.headers), "", {
     httpOnly: true,
     sameSite: "lax",
     secure: isSecureRequest(req.headers),

@@ -1,7 +1,8 @@
 'use strict';
 // Run CAPlayground from a git checkout (e.g. after Pull in GitHub Desktop) without GitHub Actions.
 // Installs dependencies only when package-lock.json changed, rebuilds only when the commit changed,
-// then serves via server.mjs on 0.0.0.0:3000 (plain HTTP, LAN reachable). Closing the window stops everything.
+// then serves via server.mjs on 0.0.0.0:3000 (plain HTTP, LAN reachable) and HTTPS on 3443 with a certificate made on
+// first start (for phones; see apps/web/server-tls.mjs). Closing the window stops everything.
 // Auth settings (Supabase keys, TRUST_PROXY, ...) come from apps/web/.env.local; see apps/web/AUTH.md.
 const { spawn, spawnSync, execFileSync } = require('child_process');
 const crypto = require('crypto');

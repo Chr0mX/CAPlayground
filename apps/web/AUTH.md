@@ -42,6 +42,7 @@ wallpaper again within 30 minutes counts once).
 ## Design notes
 - Passwords: scrypt N=2^17 r=8 p=1 (~128 MiB, ~0.3 s). Passkeys: `@simplewebauthn/server` v14, discoverable, user verification required.
 - Sessions: random 256-bit token in an `HttpOnly; SameSite=Lax` cookie (`Secure` over HTTPS / trusted `X-Forwarded-Proto: https`);
+  the built-in HTTPS port names it `__Secure-caplayground_session`, so that http on the same address can still sign in;
   only its SHA-256 is stored. Disable, delete, password reset and demotion revoke sessions immediately.
 - CSRF: unsafe methods must be same-origin (Origin / Sec-Fetch-Site / Referer, checked in `middleware.ts`) and, on
   authenticated routes, carry the per-session `X-CSRF-Token`.
