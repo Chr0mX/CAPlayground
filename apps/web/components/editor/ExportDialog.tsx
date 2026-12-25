@@ -9,7 +9,8 @@ import { useToast } from "@/hooks/use-toast";
 import JSZip from "jszip";
 import { ArrowLeft, Star, Youtube } from "lucide-react";
 import { useEditor } from "./editor-context";
-import { getProject, listFiles } from "@/lib/storage";
+import { getProject, listFiles, getFile } from "@/lib/storage";
+import { fillPackage, PACKAGE_FILE } from "@/lib/ca/tendies-package";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -206,6 +207,30 @@ export function ExportDialog() {
     }
   };
 
+  /** Adds the chosen license and hands the archive to the browser. */
+  const downloadTendies = async (zip: JSZip, nameSafe: string) => {
+    const licenseText = await loadLicenseText(exportLicense);
+    if (licenseText) {
+      zip.file("descriptors/LICENSE.txt", licenseText);
+    }
+
+    const finalZipBlob = await zip.generateAsync({ type: "blob" });
+
+    const url = URL.createObjectURL(finalZipBlob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${nameSafe}.tendies`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+
+    toast({
+      title: "Export successful",
+      description: `Tendies file "${nameSafe}.tendies" has been downloaded.`,
+    });
+  };
+
   const exportTendies = async (downloadNameOverride?: string): Promise<boolean> => {
     try {
       setExportingTendies(true);
@@ -222,6 +247,19 @@ export function ExportDialog() {
         "Project";
       const nameSafe = baseName.replace(/[^a-z0-9\-_]+/gi, "-");
       const isGyro = doc.meta.gyroEnabled ?? false;
+
+      // A wallpaper imported from a .tendies goes back into the package it came in, not into the template.
+      const kept = isGyro ? await getFile(doc.meta.id, `${proj?.name || doc.meta.name || "Project"}.ca/${PACKAGE_FILE}`) : undefined;
+      if (kept && typeof kept.data !== "string") {
+        const wallpaperPrefix = `${proj?.name || doc.meta.name || "Project"}.ca/Wallpaper.ca/`;
+        const files = (await listFiles(doc.meta.id, wallpaperPrefix)).map((f) => ({
+          path: f.path.substring(wallpaperPrefix.length),
+          data: f.type === "text" ? String(f.data) : new Uint8Array(f.data as ArrayBuffer),
+        }));
+        const zip = await fillPackage(kept.data as ArrayBuffer, files);
+        await downloadTendies(zip, nameSafe);
+        return true;
+      }
 
       const templateEndpoint = isGyro
         ? "/api/templates/gyro-tendies"
@@ -321,26 +359,7 @@ export function ExportDialog() {
         }
       }
 
-      const licenseText = await loadLicenseText(exportLicense);
-      if (licenseText) {
-        outputZip.file("descriptors/LICENSE.txt", licenseText);
-      }
-
-      const finalZipBlob = await outputZip.generateAsync({ type: "blob" });
-
-      const url = URL.createObjectURL(finalZipBlob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${nameSafe}.tendies`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-
-      toast({
-        title: "Export successful",
-        description: `Tendies file "${nameSafe}.tendies" has been downloaded.`,
-      });
+      await downloadTendies(outputZip, nameSafe);
       return true;
     } catch (e) {
       console.error("Tendies export failed", e);

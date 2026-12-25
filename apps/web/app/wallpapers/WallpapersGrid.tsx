@@ -20,6 +20,7 @@ import {
 import { AUTH_ENABLED, getSupabaseBrowserClient } from "@/lib/supabase"
 import type { AnyLayer, CAAsset, CAProjectBundle } from "@/lib/ca/types"
 import { ensureUniqueProjectName, createProject, listProjects, putBlobFile, putTextFile } from "@/lib/storage"
+import { PACKAGE_FILE } from "@/lib/ca/tendies-package";
 import { useToast } from "@/hooks/use-toast"
 
 interface WallpaperItem {
@@ -120,6 +121,7 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
         height,
         gyroEnabled: !!tendies.wallpaper,
       })
+      if (tendies.keptPackage) await putBlobFile(id, `${name}.ca/${PACKAGE_FILE}`, tendies.keptPackage);
       const folder = `${name}.ca`
       const indexXml = `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n  <key>rootDocument</key>\n  <string>main.caml</string>\n</dict>\n</plist>`
       const assetManifest = `<?xml version="1.0" encoding="UTF-8"?>\n\n<caml xmlns="http://www.apple.com/CoreAnimation/1.0">\n  <MicaAssetManifest>\n    <modules type="NSArray"/>\n  </MicaAssetManifest>\n</caml>`

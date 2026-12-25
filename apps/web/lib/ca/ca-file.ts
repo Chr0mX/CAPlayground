@@ -3,6 +3,7 @@ import { parseCAML, parseStates, parseStateOverrides, parseStateTransitions, par
 import { serializeCAML } from './serialize/serializeCAML';
 import { newId } from './new-id';
 import { bplistStrings, isBinaryPlist } from './bplist';
+import { keepPackage } from './tendies-package';
 
 const INDEX_XML_BASENAME = 'index.xml';
 const DEFAULT_SCENE = 'main.caml';
@@ -48,6 +49,8 @@ export type TendiesBundle = {
   floating?: Omit<CAProjectBundle, 'project'>;
   background?: Omit<CAProjectBundle, 'project'>;
   wallpaper?: Omit<CAProjectBundle, 'project'>;
+  /** Everything around the wallpaper package, to store with the project (see tendies-package.ts). */
+  keptPackage?: Blob;
 };
 
 // Import a .zip containing both Background.ca and Floating.ca. If both are not present, throw an error.
@@ -632,5 +635,6 @@ export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
     floating,
     background,
     wallpaper,
+    ...(wallpaperPath ? { keptPackage: await keepPackage(file, wallpaperPath) } : {}),
   };
 }
