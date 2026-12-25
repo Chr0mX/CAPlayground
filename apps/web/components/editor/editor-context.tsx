@@ -2,8 +2,8 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { AnyLayer, CAProject, ImageLayer, LayerBase, ShapeLayer, TextLayer, VideoLayer, GyroParallaxDictionary, EmitterLayer, TransformLayer, ReplicatorLayer, LiquidGlassLayer } from "@/lib/ca/types";
-import { serializeCAML } from "@/lib/ca/serialize/serializeCAML";
 import { getProject, listFiles, putBlobFile, putTextFile } from "@/lib/storage";
+import { ASSET_MANIFEST_XML, CA_FOLDERS, INDEX_XML, buildMainCaml, caKeysFor, readMainCaml, type CaContent } from "@/lib/ca/project-format";
 import {
   genId,
   findById,
@@ -213,32 +213,15 @@ export function EditorProvider({
           let camlHeaderComments: string | undefined = undefined;
           if (main && main.type === 'text' && typeof main.data === 'string') {
             try {
-              const camlContent = main.data as string;
-              const xmlDeclMatch = camlContent.match(/^<\?xml[^>]+\?>/);
-              const xmlDecl = xmlDeclMatch ? xmlDeclMatch[0] : '';
-              const afterXmlDecl = xmlDecl ? camlContent.substring(xmlDecl.length) : camlContent;
-              const commentMatch = afterXmlDecl.match(/^\s*(<!--[\s\S]*?-->\s*)/);
-              if (commentMatch) {
-                camlHeaderComments = commentMatch[1].trim();
-              }
-              const { parseCAML, parseStates, parseStateOverrides, parseWallpaperParallaxGroups } = await import("@/lib/ca/caml");
-              // A cut-off file parses partly and without an exception.
-              if (new DOMParser().parseFromString(camlContent, 'application/xml').getElementsByTagName('parsererror').length) {
-                throw new Error(`${caFolder}/main.caml is not valid XML`);
-              }
-              const root = parseCAML(camlContent);
-              if (root) {
-                const rootLayer = root as any;
-                layers = rootLayer?.name === 'Root Layer' && Array.isArray(rootLayer.children) ? rootLayer.children : [rootLayer];
-                states = parseStates(main.data);
-                stateOverrides = parseStateOverrides(main.data) as any;
-                meta.geometryFlipped = rootLayer?.geometryFlipped ?? 0;
-                // The colour behind everything is stored on the root layer (the floating layer has none of its own).
-                if (caType !== 'floating' && typeof rootLayer?.backgroundColor === 'string') meta.background = rootLayer.backgroundColor;
-
-                if (caType === 'wallpaper') {
-                  wallpaperParallaxGroups = parseWallpaperParallaxGroups(main.data);
-                }
+              const read = readMainCaml(caType, main.data as string);
+              camlHeaderComments = read.camlHeaderComments;
+              if (read.root) {
+                layers = read.root.layers;
+                states = read.root.states;
+                stateOverrides = read.root.stateOverrides as any;
+                wallpaperParallaxGroups = read.root.wallpaperParallaxGroups;
+                meta.geometryFlipped = read.root.geometryFlipped;
+                if (read.root.background !== undefined) meta.background = read.root.background;
               }
             } catch (e) {
               console.error(`[editor] could not read ${caFolder}/main.caml:`, e);
@@ -601,86 +584,13 @@ export function EditorProvider({
       pendingAssetsRef.current.delete(assetPath);
     }
     try {
-      const folder = `${snapshot.meta.name}.ca`;
-      const prefix = `${folder}/`;
-      const isGyro = snapshot.meta.gyroEnabled ?? false;
-      const caKeys: Array<'background' | 'floating' | 'wallpaper'> = isGyro ? ['wallpaper'] : ['background', 'floating'];
-      for (const key of caKeys) {
-        const caFolder = key === 'floating' ? 'Floating.ca' : key === 'wallpaper' ? 'Wallpaper.ca' : 'Background.ca';
-        const caDoc = snapshot.docs[key];
-        const rootBase: AnyLayer = {
-          id: snapshot.meta.id,
-          name: 'Root Layer',
-          type: 'basic',
-          position: { x: Math.round((snapshot.meta.width || 0) / 2), y: Math.round((snapshot.meta.height || 0) / 2) },
-          size: { w: snapshot.meta.width || 0, h: snapshot.meta.height || 0 },
-          geometryFlipped: (snapshot.meta as any).geometryFlipped ?? 0,
-          children: (caDoc.layers as AnyLayer[]) || [],
-        };
-
-        const root = key === 'floating'
-          ? rootBase
-          : { ...rootBase, backgroundColor: snapshot.meta.background };
-
-        const mapVariantToBaseOverrides = (docPart: CADoc): Record<string, Array<{ targetId: string; keyPath: string; value: string | number }>> => {
-          const baseStates = ["Locked", "Unlock", "Sleep"] as const;
-          const out: Record<string, Array<{ targetId: string; keyPath: string; value: string | number }>> = {};
-          let mode: 'Light' | 'Dark';
-          const as = String(docPart.activeState || '');
-          if (/\sDark$/.test(as)) mode = 'Dark';
-          else if (/\sLight$/.test(as)) mode = 'Light';
-          else if (docPart.appearanceMode === 'dark') mode = 'Dark';
-          else mode = 'Light';
-          const src = (docPart.stateOverrides || {}) as Record<string, Array<{ targetId: string; keyPath: string; value: string | number }>>;
-          for (const base of baseStates) {
-            const prefer = `${base} ${mode}`;
-            out[base] = src[prefer] || src[base] || [];
-          }
-          return out;
-        };
-
-        const outputStates = ((caDoc as any).states) as any;
-        const outputOverrides = ((caDoc as any).stateOverrides) as any;
-
-        const buildTransitions = (stateNames: string[], overrides: Record<string, Array<{ targetId: string; keyPath: string; value: string | number }>> | undefined) => {
-          const result: Array<{ fromState: string; toState: string; elements: Array<{ targetId: string; keyPath: string; animation?: any }> }> = [];
-          if (!overrides) return result;
-          const allowed = new Set(['opacity', 'cornerRadius', 'zPosition']);
-          const names = (stateNames || []).filter((n) => n && n !== 'Base State');
-          for (const st of names) {
-            const ovs = (overrides[st] || []).filter((o) => allowed.has(o.keyPath));
-            const els = ovs.map((o) => ({ targetId: o.targetId, keyPath: o.keyPath, animation: { type: 'CASpringAnimation', damping: 50, mass: 2, stiffness: 300, velocity: 0, mica_autorecalculatesDuration: 1, keyPath: o.keyPath, duration: 0.8, fillMode: 'backwards' } }));
-            result.push({ fromState: '*', toState: st, elements: els });
-            result.push({ fromState: st, toState: '*', elements: els });
-          }
-          return result;
-        };
-
-        const transitions = buildTransitions(outputStates as any, outputOverrides as any);
-
-        let caml = serializeCAML(
-          root,
-          {
-            id: snapshot.meta.id,
-            name: snapshot.meta.name,
-            width: snapshot.meta.width,
-            height: snapshot.meta.height,
-            background: snapshot.meta.background,
-            geometryFlipped: (snapshot.meta as any).geometryFlipped ?? 0,
-          } as any,
-          outputStates,
-          outputOverrides,
-          transitions as any,
-          caDoc.wallpaperParallaxGroups,
-        );
-        if (caDoc.camlHeaderComments) {
-          caml = caml.replace('<?xml version="1.0" encoding="UTF-8"?>', `<?xml version="1.0" encoding="UTF-8"?>\n${caDoc.camlHeaderComments}`);
-        }
+      const prefix = `${snapshot.meta.name}.ca/`;
+      for (const key of caKeysFor(snapshot.meta.gyroEnabled ?? false)) {
+        const caFolder = CA_FOLDERS[key];
+        const caml = buildMainCaml(key, snapshot.meta, snapshot.docs[key] as CaContent);
         await putTextFile(projectId, `${prefix}${caFolder}/main.caml`, caml);
-        const indexXml = `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n  <key>rootDocument</key>\n  <string>main.caml</string>\n</dict>\n</plist>`;
-        await putTextOnce(`${prefix}${caFolder}/index.xml`, indexXml);
-        const assetManifest = `<?xml version="1.0" encoding="UTF-8"?>\n\n<caml xmlns="http://www.apple.com/CoreAnimation/1.0">\n  <MicaAssetManifest>\n    <modules type="NSArray"/>\n  </MicaAssetManifest>\n</caml>`;
-        await putTextOnce(`${prefix}${caFolder}/assetManifest.caml`, assetManifest);
+        await putTextOnce(`${prefix}${caFolder}/index.xml`, INDEX_XML);
+        await putTextOnce(`${prefix}${caFolder}/assetManifest.caml`, ASSET_MANIFEST_XML);
       }
     } catch (e) {
       throw e; // surfaced by doSave as a visible, retried save error
