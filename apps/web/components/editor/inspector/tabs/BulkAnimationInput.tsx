@@ -28,7 +28,7 @@ export function BulkAnimationInput({ keyPath, currentValues, onValuesChange, dis
     if (open) {
       const textValues = currentValues.map(val => {
         if (typeof val === 'number') {
-          return keyPath === 'opacity' ? Math.round(val * 100).toString() : Math.round(val).toString();
+          return keyPath === 'opacity' || keyPath === 'transform.scale.xy' ? Math.round(val * 100).toString() : Math.round(val).toString();
         } else if ('x' in val) {
           return `${Math.round(val.x)}, ${Math.round(val.y)}`;
         } else if ('w' in val) {
@@ -72,6 +72,8 @@ export function BulkAnimationInput({ keyPath, currentValues, onValuesChange, dis
           if (keyPath === 'opacity') {
             const percentage = Math.max(0, Math.min(100, Math.round(num)));
             values.push(percentage / 100);
+          } else if (keyPath === 'transform.scale.xy') {
+            values.push(num / 100);
           } else {
             values.push(Math.round(num));
           }

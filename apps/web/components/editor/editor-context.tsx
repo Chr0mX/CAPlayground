@@ -233,6 +233,8 @@ export function EditorProvider({
                 states = parseStates(main.data);
                 stateOverrides = parseStateOverrides(main.data) as any;
                 meta.geometryFlipped = rootLayer?.geometryFlipped ?? 0;
+                // The colour behind everything is stored on the root layer (the floating layer has none of its own).
+                if (caType !== 'floating' && typeof rootLayer?.backgroundColor === 'string') meta.background = rootLayer.backgroundColor;
 
                 if (caType === 'wallpaper') {
                   wallpaperParallaxGroups = parseWallpaperParallaxGroups(main.data);

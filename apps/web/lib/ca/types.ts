@@ -220,6 +220,7 @@ export type KeyPath =
   | 'transform.rotation.y'
   | 'transform.rotation.z'
   | 'opacity'
+  | 'transform.scale.xy'
   | 'bounds'
   | 'anchorPoint.x'
   | 'anchorPoint.y'
@@ -243,6 +244,8 @@ export type Animation = {
   infinite?: 0 | 1;
   repeatDurationSeconds?: number;
   speed?: number;
+  /** How far into its cycle the animation starts, so that copies of one motion do not move in step. */
+  timeOffsetSeconds?: number;
   calculationMode?: CalculationMode;
   timingFunction?: TimingFunction;
 };

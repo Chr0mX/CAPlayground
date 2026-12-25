@@ -9,6 +9,8 @@ export const kCAEmitterLayerRenderMode = { unordered: 'unordered', additive: 'ad
 export class CAEmitterCell {
   id: string;
   name: string | undefined;
+  /** As written in the file; absent in most. */
+  enabled?: number;
   src: string | undefined;
   contentsScale: number;
   birthRate: number;

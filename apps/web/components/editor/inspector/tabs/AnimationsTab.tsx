@@ -400,7 +400,7 @@ const AnimationItem = ({
                       }
                       return (
                         <th className="px-2 py-1.5 text-left font-medium text-muted-foreground">
-                          {keyPath === 'position.x' ? 'X' : keyPath === 'position.y' ? 'Y' : isOpacity ? 'Opacity' : isBackgroundColor ? 'Color' : 'Deg'}
+                          {keyPath === 'position.x' ? 'X' : keyPath === 'position.y' ? 'Y' : isOpacity ? 'Opacity' : keyPath === 'transform.scale.xy' ? 'Scale' : isBackgroundColor ? 'Color' : 'Deg'}
                         </th>
                       );
                     })()}
@@ -511,7 +511,7 @@ const AnimationItem = ({
                                 type="number"
                                 step="1"
                                 className="h-6 text-xs px-1.5 w-full [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                value={isOpacity
+                                value={isOpacity || keyPath === 'transform.scale.xy'
                                   ? String(Math.round((typeof val === 'number' ? val : 1) * 100))
                                   : (Number.isFinite(Number(val)) ? String(Math.round(Number(val))) : '')}
                                 onChange={(e) => {
@@ -520,6 +520,8 @@ const AnimationItem = ({
                                   if (isOpacity) {
                                     const p = Math.max(0, Math.min(100, Math.round(n)));
                                     arr[idx] = Math.round(p) / 100;
+                                  } else if (keyPath === 'transform.scale.xy') {
+                                    arr[idx] = Number.isFinite(n) ? n / 100 : 1;
                                   } else {
                                     arr[idx] = Number.isFinite(n) ? n : 0;
                                   }
@@ -527,7 +529,7 @@ const AnimationItem = ({
                                 }}
                                 disabled={!enabled}
                               />
-                              {isOpacity && <span className="text-muted-foreground">%</span>}
+                              {(isOpacity || keyPath === 'transform.scale.xy') && <span className="text-muted-foreground">%</span>}
                             </div>
                           </td>
                         )}
@@ -640,7 +642,7 @@ const AnimationItem = ({
                   if (typeof val === 'string') {
                     return val;
                   } else if (typeof val === 'number') {
-                    return keyPath === 'opacity' ? Math.round(val * 100).toString() : Math.round(val).toString();
+                    return keyPath === 'opacity' || keyPath === 'transform.scale.xy' ? Math.round(val * 100).toString() : Math.round(val).toString();
                   } else if (typeof val === 'string' || Array.isArray(val)) {
                     return '';
                   } else if (typeof val === 'object' && val && 'x' in val) {

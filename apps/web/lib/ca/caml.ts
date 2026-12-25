@@ -633,7 +633,12 @@ function parseCAEmitterLayer(el: Element): AnyLayer {
       newCell.contentsScale = parseNum('contentsScale');
       newCell.birthRate = parseNum('birthRate');
       newCell.lifetime = parseNum('lifetime');
+      newCell.lifetimeRange = parseNum('lifetimeRange');
       newCell.velocity = parseNum('velocity');
+      newCell.velocityRange = parseNum('velocityRange');
+      newCell.name = attr(c, 'name') || undefined;
+      const enabledAttr = attr(c, 'enabled');
+      if (enabledAttr) newCell.enabled = Number(enabledAttr) ? 1 : 0;
       newCell.scale = parseNum('scale');
       newCell.scaleRange = parseNum('scaleRange');
       newCell.scaleSpeed = parseNum('scaleSpeed');
@@ -891,6 +896,12 @@ function parseCALayerAnimations(el: Element): Animations | undefined {
             });
             vals.push(stops);
           }
+        } else {
+          // Scale, translation and the other single numbers.
+          for (const n of Array.from(valuesNode.children)) {
+            const v = Number(n.getAttribute('value') || '');
+            if (Number.isFinite(v)) vals.push(v);
+          }
         }
       }
       const keyTimesNode = animNode.getElementsByTagNameNS(CAML_NS, 'keyTimes')[0];
@@ -906,6 +917,7 @@ function parseCALayerAnimations(el: Element): Animations | undefined {
       const durAttr = animNode.getAttribute('duration');
       const durationSeconds = Number(durAttr);
       const speed = animNode.getAttribute('speed');
+      const timeOffset = Number(animNode.getAttribute('timeOffset') || '');
       const repCount = animNode.getAttribute('repeatCount');
       const repDurAttr = animNode.getAttribute('repeatDuration');
       const infinite: 0 | 1 = (repCount === 'inf' || repDurAttr === 'inf') ? 1 : 0;
@@ -929,6 +941,7 @@ function parseCALayerAnimations(el: Element): Animations | undefined {
         infinite,
         repeatDurationSeconds: repeatDurationSeconds,
         speed: Number.isFinite(Number(speed)) ? Number(speed) : undefined,
+        ...(Number.isFinite(timeOffset) && timeOffset !== 0 ? { timeOffsetSeconds: timeOffset } : {}),
         calculationMode,
         timingFunction,
         keyTimes,

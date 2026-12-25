@@ -311,11 +311,14 @@ export function serializeLayer(
       }
       emitterCell.appendChild(contents);
       emitterCell.setAttribute('id', cell.id);
-      emitterCell.setAttribute('name', `Cell ${index + 1}`);
+      emitterCell.setAttribute('name', cell.name || `Cell ${index + 1}`);
+      if (cell.enabled !== undefined) emitterCell.setAttribute('enabled', String(cell.enabled));
       emitterCell.setAttribute('contentsScale', num(cell.contentsScale));
       emitterCell.setAttribute('birthRate', num(cell.birthRate));
       emitterCell.setAttribute('lifetime', num(cell.lifetime));
+      emitterCell.setAttribute('lifetimeRange', num(cell.lifetimeRange));
       emitterCell.setAttribute('velocity', num(cell.velocity));
+      emitterCell.setAttribute('velocityRange', num(cell.velocityRange));
       emitterCell.setAttribute('emissionRange', num(rad(cell.emissionRange)));
       emitterCell.setAttribute('emissionLongitude', num(rad(cell.emissionLongitude)));
       emitterCell.setAttribute('emissionLatitude', num(rad(cell.emissionLatitude)));
@@ -561,6 +564,7 @@ export function serializeLayer(
           : Math.max(1, (anim.values?.length || 1) - 1);
         a.setAttribute('duration', String(duration));
         a.setAttribute('speed', String(anim.speed || 1));
+        if (anim.timeOffsetSeconds) a.setAttribute('timeOffset', String(anim.timeOffsetSeconds));
         a.setAttribute('removedOnCompletion', '0');
         const infinite = Number((anim as any).infinite ?? 1) === 1;
         const providedRepeat = Number((anim as any).repeatDurationSeconds);
@@ -670,6 +674,13 @@ export function serializeLayer(
               cgColor.setAttribute('value', floatTriplet);
             }
             valuesEl.appendChild(cgColor);
+          }
+        } else {
+          for (const v of anim.values as Array<any>) {
+            const n = Number(v);
+            const realEl = doc.createElementNS(CAML_NS, 'real');
+            realEl.setAttribute('value', String(Number.isFinite(n) ? n : 0));
+            valuesEl.appendChild(realEl);
           }
         }
         a.appendChild(valuesEl);
