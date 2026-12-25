@@ -117,6 +117,16 @@ projects-data/            (git-ignored; set CAPLAYGROUND_DIR to move it)
 
 To back up, copy the folder while the server is stopped. Projects from older layouts (`projects.txt`, `projects-data/local`, per-account folders) are moved into `projects/` automatically on first use.
 
+### AI assistants (MCP)
+
+`apps/mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server that lets an assistant such as Claude create, edit, import and export these projects. After `npm install` in `apps/web` and `apps/mcp`:
+
+```
+claude mcp add caplayground -- node /path/to/CAPlayground/apps/mcp/start.mjs
+```
+
+Other clients, the list of tools and the limits are in [`apps/mcp/README.md`](apps/mcp/README.md).
+
 ### Optional: Supabase
 
 Instead of the local database you can store accounts in a Supabase project: set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY` in `caplayground.local.env` and apply the SQL files in `apps/web/supabase/migrations/`. Supabase also enables the original cloud features (cloud sign-in page, Google Drive sync, wallpaper submissions); without it those are hidden.
