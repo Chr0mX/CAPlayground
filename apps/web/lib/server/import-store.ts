@@ -4,7 +4,7 @@ import path from "node:path"
 import { randomBytes } from "node:crypto"
 import { Readable } from "node:stream"
 import { AuthError } from "@/lib/auth/db"
-import { dataRoot, maxFileBytes, storeRoot } from "./project-store"
+import { dataRoot, maxFileBytes, storeRoot, assertComplete } from "./project-store"
 
 /**
  * <root>/imports        read-only library of .tendies files (the owner drops files there)
@@ -74,7 +74,7 @@ export async function openLibraryFile(name: string) {
 }
 
 /** Saves an uploaded import; an existing name is kept and the new file becomes "name (1).ext". */
-export async function saveUserImport(name: string, body: ReadableStream<Uint8Array> | null): Promise<string> {
+export async function saveUserImport(name: string, body: ReadableStream<Uint8Array> | null, declared = 0): Promise<string> {
   await ensureFolders()
   const clean = safeFileName(name, USER_EXT)
   const dir = dirs().userImports
@@ -105,6 +105,7 @@ export async function saveUserImport(name: string, body: ReadableStream<Uint8Arr
       }
     }
     await new Promise<void>((res, rej) => { out.once("error", rej); out.end(() => res()) })
+    assertComplete(size, declared)
     await rename(tmp, path.join(dir, finalName))
   } catch (e) {
     out.destroy()

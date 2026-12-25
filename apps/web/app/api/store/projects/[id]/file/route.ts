@@ -24,7 +24,7 @@ export const GET = handle({ auth: "user" }, async ({ req, auth, params }) => {
 export const PUT = handle({ auth: "user" }, async ({ req, auth, params }) => {
   const len = Number(req.headers.get("content-length") || 0)
   if (len > maxFileBytes()) throw new AuthError(413, "File is too large.")
-  await putFile(await ownerKey(auth!), params.id, pathOf(req), req.body)
+  await putFile(await ownerKey(auth!), params.id, pathOf(req), req.body, len)
   return noStoreJson({ ok: true })
 })
 

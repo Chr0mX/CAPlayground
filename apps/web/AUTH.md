@@ -44,7 +44,8 @@ wallpaper again within 30 minutes counts once).
 - Sessions: random 256-bit token in an `HttpOnly; SameSite=Lax` cookie (`Secure` over HTTPS / trusted `X-Forwarded-Proto: https`);
   the built-in HTTPS port names it `__Secure-caplayground_session`, so that http on the same address can still sign in;
   only its SHA-256 is stored. Disable, delete, password reset and demotion revoke sessions immediately.
-- CSRF: unsafe methods must be same-origin (Origin / Sec-Fetch-Site / Referer, checked in `middleware.ts`) and, on
+- CSRF: unsafe methods must be same-origin (Origin / Sec-Fetch-Site / Referer, checked in `middleware.ts` and again in
+  `handle()`; the two file upload routes skip the middleware, so that large files arrive whole) and, on
   authenticated routes, carry the per-session `X-CSRF-Token`.
 - Brute force: counted from the auth log (per IP, per IP+username, per username), so it works across serverless instances.
 - Download rule (single place: `lib/auth/permissions.ts`): admin = all; user = union of tags of their groups; no groups or

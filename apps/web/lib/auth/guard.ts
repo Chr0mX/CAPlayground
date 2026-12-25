@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server"
 import { SESSION_COOKIE, getAuthConfig } from "./config"
 import { AuthError } from "./db"
 import { logBypassOnce } from "./authlog"
-import { getClientIp, isLocalhostBypass, isSecureRequest, readPeer } from "./net"
+import { explainOriginMismatch, getClientIp, isLocalhostBypass, isSameOriginRequest, isSecureRequest, readPeer } from "./net"
 import { resolveSession, safeEqual, type Role } from "./sessions"
 
 export interface AuthContext {
@@ -134,6 +134,11 @@ export function handle(opts: Opts, fn: (c: HandlerCtx) => Promise<Response>) {
       const params: Record<string, string> = (await routeCtx?.params) ?? {}
       const ip = getClientIp(req.headers)
       const userAgent = req.headers.get("user-agent")
+      // Same check as middleware.ts. The upload routes are left out of the middleware, so it has to be made here too.
+      if (UNSAFE.has(req.method) && !isSameOriginRequest(req.method, req.headers)) {
+        console.warn(explainOriginMismatch(req.method, new URL(req.url).pathname, req.headers))
+        return fail(403, "Request blocked: this page's address does not match the server's settings.")
+      }
       let auth: AuthContext | null = null
       if (opts.auth !== "none") {
         auth = await authenticate(req)
@@ -145,7 +150,10 @@ export function handle(opts: Opts, fn: (c: HandlerCtx) => Promise<Response>) {
           if (!auth.csrfToken || !sent || !safeEqual(sent, auth.csrfToken)) return fail(403, "Invalid or missing CSRF token.")
         }
       }
-      return await fn({ req, auth, ip, userAgent, params })
+      const res = await fn({ req, auth, ip, userAgent, params })
+      // Where the middleware did not run, this is the request that extended the session.
+      if (auth?.refreshCookie && res instanceof NextResponse) setSessionCookie(res, req, auth.refreshCookie.token, auth.refreshCookie.maxAgeSec)
+      return res
     } catch (e) {
       if (e instanceof AuthError) return fail(e.status, e.message, e.extra)
       console.error("[auth] unhandled route error:", e)

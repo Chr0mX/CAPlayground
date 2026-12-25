@@ -93,6 +93,9 @@ export const config = {
   runtime: "nodejs",
   matcher: [
     // Skip build output and static image/font/css/js assets so the sign-in screen can load its logo and styles.
-    "/((?!_next/static|_next/image|.*\\.(?:png|jpg|jpeg|gif|svg|ico|webp|avif|woff2?|ttf|otf|css|js|map|txt|xml|webmanifest)$).*)",
+    // The two file uploads are skipped too: Next.js copies a request body for the middleware and hands it on without
+    // waiting for all of it, which cut uploads short (and at 10 MB at the latest). Their handlers make the same checks
+    // themselves (handle() in lib/auth/guard.ts).
+    "/((?!_next/static|_next/image|api/store/user-imports$|api/store/projects/[^/]+/file$|.*\\.(?:png|jpg|jpeg|gif|svg|ico|webp|avif|woff2?|ttf|otf|css|js|map|txt|xml|webmanifest)$).*)",
   ],
 }

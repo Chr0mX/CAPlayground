@@ -244,7 +244,12 @@ async function relFor(userKey: string, id: string, clientPath: string): Promise<
   return safeRelPath(clientPath.startsWith(folder) ? clientPath.slice(folder.length) : clientPath)
 }
 
-export async function putFile(userKey: string, id: string, clientPath: string, body: ReadableStream<Uint8Array> | null) {
+/** An upload that arrived shorter than the browser said it was: keeping it would store a damaged file. */
+export function assertComplete(size: number, declared: number) {
+  if (declared > 0 && size !== declared) throw new AuthError(400, `The upload arrived incomplete (${size} of ${declared} bytes), so it was not saved.`)
+}
+
+export async function putFile(userKey: string, id: string, clientPath: string, body: ReadableStream<Uint8Array> | null, declared = 0) {
   const base = projectDir(userKey, id)
   if (!(await readMeta(userKey, id))) throw new AuthError(404, "Project not found.")
   const rel = await relFor(userKey, id, clientPath)
@@ -268,6 +273,7 @@ export async function putFile(userKey: string, id: string, clientPath: string, b
       }
     }
     await new Promise<void>((res, rej) => { out.once("error", rej); out.end(() => res()) })
+    assertComplete(size, declared)
     await rename(tmp, full)
   } catch (e) {
     out.destroy()
