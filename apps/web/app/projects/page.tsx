@@ -29,7 +29,8 @@ import { Label } from "@/components/ui/label";
 import { getDevicesByCategory } from "@/lib/devices";
 type DeviceSpec = { name: string; width: number; height: number; category?: string };
 import { AspectRatio } from "@/components/ui/aspect-ratio";
-import type { AnyLayer, CAProject, CAAsset, ImageLayer } from "@/lib/ca/types";
+import type { AnyLayer, CAProject, CAAsset } from "@/lib/ca/types";
+import { loadProjectPreview } from "@/lib/editor/project-preview";
 type DualCABundle = {
   project: { width: number; height: number; geometryFlipped: 0|1 };
   floating: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any };
@@ -708,96 +709,40 @@ function ProjectsContent() {
     return () => obs.disconnect();
   }, [filteredProjects.length]);
 
+  // Preview images are object URLs, held until the page is left.
+  const previewUrlsRef = useRef<string[]>([]);
+  const previewStartedRef = useRef(new Set<string>());
+  const previewQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const previewAliveRef = useRef(true);
   useEffect(() => {
-    (async () => {
-      try {
-        const visibleList = filteredProjects.slice(0, visibleCount);
-        const need = visibleList.filter((p) => !(previews[p.id] && thumbDocs[p.id]));
-        if (need.length === 0) return;
+    previewAliveRef.current = true;
+    return () => {
+      previewAliveRef.current = false;
+      previewUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+      previewUrlsRef.current = [];
+      previewStartedRef.current.clear();
+    };
+  }, []);
 
-        const nextPreviews = { ...previews } as Record<string, { bg: string; width?: number; height?: number }>;
-        const nextDocs = { ...thumbDocs } as Record<string, { meta: Pick<CAProject,'id'|'name'|'width'|'height'|'background'>; layers: AnyLayer[] }>;
-
-        for (const p of need) {
-          const folder = `${p.name}.ca`;
-          const [floating, background, wallpaper] = await Promise.all([
-            listFiles(p.id, `${folder}/Floating.ca/`),
-            listFiles(p.id, `${folder}/Background.ca/`),
-            listFiles(p.id, `${folder}/Wallpaper.ca/`),
-          ]);
-          const byPath = new Map([...floating, ...background, ...wallpaper].map(f => [f.path, f] as const));
-          const floatingMain = byPath.get(`${folder}/Floating.ca/main.caml`);
-          const backgroundMain = byPath.get(`${folder}/Background.ca/main.caml`);
-          const wallpaperMain = byPath.get(`${folder}/Wallpaper.ca/main.caml`);
-          const main = floatingMain || backgroundMain || wallpaperMain;
-          let bg = '#e5e7eb';
-          let width = p.width;
-          let height = p.height;
-          let layers: AnyLayer[] = [];
-          if (main && main.type === 'text' && typeof main.data === 'string') {
-            try {
-              const { parseCAML } = await import('@/lib/ca/caml');
-              const root = parseCAML(main.data) as any;
-              if (root) {
-                width = Math.round(root.size?.w || width || 390);
-                height = Math.round(root.size?.h || height || 844);
-                if (typeof root.backgroundColor === 'string') bg = root.backgroundColor;
-                layers = root.children?.length ? root.children : [root];
-              }
-            } catch {}
-          }
-          const toDataURL = async (buf: ArrayBuffer): Promise<string> => {
-            return await new Promise((resolve) => {
-              const blob = new Blob([buf]);
-              const r = new FileReader();
-              r.onload = () => resolve(String(r.result));
-              r.readAsDataURL(blob);
-            });
-          };
-          if (backgroundMain && backgroundMain.type === 'text' && typeof backgroundMain.data === 'string' && main !== backgroundMain) {
-            try {
-              const { parseCAML } = await import('@/lib/ca/caml');
-              const root = parseCAML(backgroundMain.data) as any;
-              if (root) {
-                if (typeof root.backgroundColor === 'string') bg = root.backgroundColor;
-                const backgroundLayers = root.children?.length ? root.children : [root];
-                layers = [...backgroundLayers, ...layers];
-              }
-            } catch {}
-          }
-          const filenameToDataURL: Record<string, string> = {};
-          const assetFiles = [...floating, ...background, ...wallpaper].filter(f => /\/assets\//.test(f.path) && f.type === 'blob');
-          for (const f of assetFiles) {
-            const filename = f.path.split('/assets/')[1];
-            try {
-              filenameToDataURL[filename] = await toDataURL(f.data as ArrayBuffer);
-            } catch {}
-          }
-          const applyAssetSrc = (arr: AnyLayer[]): AnyLayer[] => arr.map((l) => {
-            let newL: AnyLayer | undefined = { ...l };
-            if (l.children?.length) {
-              newL.children = applyAssetSrc(l.children || []);
-            }
-            if (l.type === 'image') {
-              const name = (l.src || '').split('/').pop() || '';
-              const dataURL = filenameToDataURL[name];
-              if (dataURL) {
-                (newL as ImageLayer).src = dataURL;
-              }
-            }
-            return newL;
-          });
-          if (layers && layers.length) layers = applyAssetSrc(layers);
-
-          nextPreviews[p.id] = { bg, width, height };
-          nextDocs[p.id] = { meta: { id: p.id, name: p.name, width: width || 390, height: height || 844, background: bg }, layers };
+  useEffect(() => {
+    for (const p of filteredProjects.slice(0, visibleCount)) {
+      if (previewStartedRef.current.has(p.id)) continue;
+      previewStartedRef.current.add(p.id);
+      // One project at a time: decoding several wallpapers together is what runs a phone out of memory.
+      previewQueueRef.current = previewQueueRef.current.then(async () => {
+        if (!previewAliveRef.current) return;
+        try {
+          const { bg, width, height, layers, urls } = await loadProjectPreview(p);
+          if (!previewAliveRef.current) return urls.forEach((url) => URL.revokeObjectURL(url));
+          previewUrlsRef.current.push(...urls);
+          setPreviews((prev) => ({ ...prev, [p.id]: { bg, width, height } }));
+          setThumbDocs((prev) => ({ ...prev, [p.id]: { meta: { id: p.id, name: p.name, width: width || 390, height: height || 844, background: bg }, layers } }));
+        } catch (e) {
+          console.warn(`Preview of ${p.name} failed`, e);
         }
-
-        setPreviews(nextPreviews);
-        setThumbDocs(nextDocs);
-      } catch {}
-    })();
-  }, [filteredProjects, visibleCount, previews, thumbDocs]);
+      });
+    }
+  }, [filteredProjects, visibleCount]);
 
   // helper to convert dataURL -> Blob
   const dataURLToBlob = async (dataURL: string): Promise<Blob> => {

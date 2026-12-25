@@ -38,6 +38,12 @@ async function call(url: string, init: RequestInit = {}): Promise<Response> {
   return res
 }
 
+/** An answer nobody reads stays open in the browser; the Projects page asks for files that may not exist. */
+async function discard(res: Response): Promise<undefined> {
+  await res.body?.cancel()
+  return undefined
+}
+
 const enc = encodeURIComponent
 const P = (id: string) => `/api/store/projects/${enc(id)}`
 const json = (body: unknown): RequestInit => ({ headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
@@ -47,7 +53,8 @@ export async function listProjects(): Promise<IDBProject[]> {
 }
 export async function getProject(id: string): Promise<IDBProject | undefined> {
   const r = await call(P(id))
-  return r.status === 404 ? undefined : (await r.json()).project
+  if (r.status === 404) return discard(r)
+  return (await r.json()).project
 }
 export async function createProject(p: IDBProject): Promise<void> {
   await call("/api/store/projects", { method: "POST", ...json(p) })
@@ -68,7 +75,7 @@ export async function putBlob(projectId: string, path: string, data: Blob | Arra
 }
 export async function getFile(projectId: string, path: string): Promise<IDBFileRecord | undefined> {
   const r = await call(`${P(projectId)}/file?path=${enc(path)}`)
-  if (r.status === 404) return undefined
+  if (r.status === 404) return discard(r)
   const type = r.headers.get("X-Cap-Type") === "text" ? "text" : "blob"
   return { id: `${projectId}:${path}`, projectId, path, type, data: type === "text" ? await r.text() : await r.arrayBuffer() }
 }
