@@ -526,7 +526,9 @@ export async function unpackTendies(file: Blob): Promise<TendiesBundle> {
 
           backgroundPath = pickOr(backgroundPath, 0);
           floatingPath = pickOr(floatingPath, 1);
-          if (!wallpaperPath && resolvedDirs.length > 2) wallpaperPath = resolvedDirs[2];
+          // A third package is the gyro wallpaper only when the others carry no name to go by: the standard template
+          // lists a Foreground.ca next to Floating.ca and Background.ca.
+          if (!wallpaperPath && resolvedDirs.length > 2 && !pickBy('floating') && !pickBy('background')) wallpaperPath = resolvedDirs[2];
         }
       }
     }

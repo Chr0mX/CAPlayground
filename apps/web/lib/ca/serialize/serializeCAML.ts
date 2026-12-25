@@ -159,7 +159,8 @@ export function serializeCAML(
         vEl.setAttribute('value', floatTriplet ?? '1 1 1');
       } else if (typeof ov.value === 'number') {
         let outVal = ov.value;
-        if (ov.keyPath === 'transform.rotation.z') {
+        // The model holds degrees, the file radians; caml.ts converts all three back.
+        if (ov.keyPath === 'transform.rotation.z' || ov.keyPath === 'transform.rotation.x' || ov.keyPath === 'transform.rotation.y') {
           outVal = Number((ov.value * Math.PI / 180).toFixed(5));
         }
         if (ov.keyPath === 'position.x' || ov.keyPath === 'position.y') {
