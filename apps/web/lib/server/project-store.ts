@@ -1,7 +1,7 @@
 import { createReadStream, createWriteStream } from "node:fs"
 import { cp, mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
-import { randomBytes } from "node:crypto"
+import { createHash, randomBytes } from "node:crypto"
 import { Readable } from "node:stream"
 import { AuthError } from "@/lib/auth/db"
 
@@ -204,6 +204,33 @@ export async function listProjects(userKey: string): Promise<ProjectMeta[]> {
     if (m) out.push(m)
   }
   return out.sort((a, b) => (a.createdAt || "").localeCompare(b.createdAt || ""))
+}
+
+/** A value per project that changes when any of its files does, so a browser can keep what it derived from them. */
+export async function projectRevisions(userKey: string): Promise<Record<string, string>> {
+  const out: Record<string, string> = {}
+  for (const meta of await listProjects(userKey)) {
+    const hash = createHash("sha1")
+    const walk = async (dir: string, prefix: string) => {
+      const entries = await readdir(dir, { withFileTypes: true })
+      for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+        if (entry.name.endsWith(".tmp")) continue
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) await walk(full, `${prefix}${entry.name}/`)
+        else {
+          const info = await stat(full)
+          hash.update(`${prefix}${entry.name}:${info.size}:${info.mtimeMs}\n`)
+        }
+      }
+    }
+    try {
+      await walk(projectDir(userKey, meta.id), "")
+      out[meta.id] = hash.digest("base64url")
+    } catch {
+      // Changed while being read: no revision, so nothing stored for it is used.
+    }
+  }
+  return out
 }
 
 export async function readMeta(userKey: string, id: string): Promise<ProjectMeta | null> {

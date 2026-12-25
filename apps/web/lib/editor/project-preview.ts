@@ -19,6 +19,10 @@ export interface ProjectPreview {
   layers: AnyLayer[];
   /** Object URLs the layers point at; revoke them when the preview is no longer shown. */
   urls: string[];
+  /** The shrunk images behind those URLs, in the same order. */
+  images: Blob[];
+  /** False when something could not be read, so this is not worth keeping. */
+  complete: boolean;
 }
 
 export async function loadProjectPreview(project: { id: string; name: string; width?: number; height?: number }): Promise<ProjectPreview> {
@@ -30,7 +34,7 @@ export async function loadProjectPreview(project: { id: string; name: string; wi
     }),
   );
   const main = floating || background || wallpaper;
-  const out: ProjectPreview = { bg: "#e5e7eb", width: project.width, height: project.height, layers: [], urls: [] };
+  const out: ProjectPreview = { bg: "#e5e7eb", width: project.width, height: project.height, layers: [], urls: [], images: [], complete: !!main };
   if (!main) return out;
 
   const { parseCAML } = await import("@/lib/ca/caml");
@@ -48,6 +52,7 @@ export async function loadProjectPreview(project: { id: string; name: string; wi
       const layers: AnyLayer[] = root.children?.length ? root.children : [root];
       return visible(layers, source.ca, origin);
     } catch {
+      out.complete = false;
       return [];
     }
   };
@@ -78,7 +83,9 @@ export async function loadProjectPreview(project: { id: string; name: string; wi
     for (const where of [ca, ...CA_FOLDERS.filter((other) => other !== ca)]) {
       const file = await getFile(project.id, `${folder}/${where}.ca/assets/${name}`);
       if (!file || typeof file.data === "string") continue;
-      const url = await shrunk(file.data as ArrayBuffer, name, w, h);
+      const image = await shrunk(file.data as ArrayBuffer, name, w, h);
+      const url = URL.createObjectURL(image);
+      out.images.push(image);
       out.urls.push(url);
       for (const layer of layers) layer.src = url;
       break;
@@ -98,15 +105,15 @@ function visible(layers: AnyLayer[], ca: CaFolder, origin: Map<AnyLayer, CaFolde
     });
 }
 
-/** An object URL for the image at no more than roughly the given size; the original if it cannot be redrawn. */
-async function shrunk(data: ArrayBuffer, name: string, width: number, height: number): Promise<string> {
+/** The image at no more than roughly the given size; the original if it cannot be redrawn. */
+async function shrunk(data: ArrayBuffer, name: string, width: number, height: number): Promise<Blob> {
   const original = new Blob([data], { type: /\.svg$/i.test(name) ? "image/svg+xml" : "" });
   try {
     const bitmap = await createImageBitmap(original);
     const scale = Math.max(width / bitmap.width, height / bitmap.height);
     if (scale >= 1) {
       bitmap.close();
-      return URL.createObjectURL(original);
+      return original;
     }
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(bitmap.width * scale));
@@ -115,8 +122,8 @@ async function shrunk(data: ArrayBuffer, name: string, width: number, height: nu
     bitmap.close();
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
     canvas.width = canvas.height = 0; // gives the pixel memory back at once on iOS
-    return URL.createObjectURL(blob ?? original);
+    return blob ?? original;
   } catch {
-    return URL.createObjectURL(original);
+    return original;
   }
 }
