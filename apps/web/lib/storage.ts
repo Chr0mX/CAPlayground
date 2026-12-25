@@ -304,6 +304,10 @@ export async function listProjects(): Promise<StorageProject[]> {
   if (await useServer()) { await migrateLocalToServer(); return srv.listProjects() }
   return local_listProjects()
 }
+/** A revision per project from server storage. Browser storage has none, so nothing derived from it is cached. */
+export async function projectRevisions(): Promise<Record<string, string>> {
+  return (await useServer()) ? srv.projectRevisions().catch(() => ({})) : {}
+}
 export async function getProject(id: string): Promise<StorageProject | undefined> {
   return (await useServer()) ? srv.getProject(id) : local_getProject(id)
 }

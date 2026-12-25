@@ -30,7 +30,8 @@ import { getDevicesByCategory } from "@/lib/devices";
 type DeviceSpec = { name: string; width: number; height: number; category?: string };
 import { AspectRatio } from "@/components/ui/aspect-ratio";
 import type { AnyLayer, CAProject, CAAsset } from "@/lib/ca/types";
-import { loadProjectPreview } from "@/lib/editor/project-preview";
+import { loadProjectPreview, type ProjectPreview } from "@/lib/editor/project-preview";
+import { prunePreviews, readPreview, writePreview } from "@/lib/editor/preview-cache";
 type DualCABundle = {
   project: { width: number; height: number; geometryFlipped: 0|1 };
   floating: { root: AnyLayer; assets?: Record<string, CAAsset>; states?: string[]; stateOverrides?: any; stateTransitions?: any };
@@ -45,7 +46,7 @@ type TendiesBundle = {
 import { AUTH_ENABLED } from "@/lib/supabase";
 import { ProjectsEmptyState } from "@/components/projects/empty-state";
 import { serverStoreInfo } from "@/lib/server-store-client";
-import { ensureUniqueProjectName, createProject, updateProject, deleteProject, getProject, listFiles, listProjects, putBlobFile, putTextFile, isUsingOPFS, saveUserImport } from "@/lib/storage";
+import { ensureUniqueProjectName, createProject, updateProject, deleteProject, getProject, listFiles, listProjects, putBlobFile, putTextFile, isUsingOPFS, saveUserImport, projectRevisions } from "@/lib/storage";
 import { PACKAGE_FILE } from "@/lib/ca/tendies-package";
 import { blendModes } from "@/lib/blending";
 import {
@@ -714,6 +715,7 @@ function ProjectsContent() {
   const previewUrlsRef = useRef<string[]>([]);
   const previewStartedRef = useRef(new Set<string>());
   const previewQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const previewRevisionsRef = useRef<Promise<Record<string, string>> | null>(null);
   const previewAliveRef = useRef(true);
   useEffect(() => {
     previewAliveRef.current = true;
@@ -722,25 +724,41 @@ function ProjectsContent() {
       previewUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
       previewUrlsRef.current = [];
       previewStartedRef.current.clear();
+      previewRevisionsRef.current = null;
     };
   }, []);
 
   useEffect(() => {
-    for (const p of filteredProjects.slice(0, visibleCount)) {
-      if (previewStartedRef.current.has(p.id)) continue;
+    const visible = filteredProjects.slice(0, visibleCount).filter((p) => !previewStartedRef.current.has(p.id));
+    if (!visible.length) return;
+    // Asked for once per visit, and before anything is read: a change made meanwhile then rebuilds next time.
+    previewRevisionsRef.current ??= projectRevisions().then((revisions) => {
+      if (Object.keys(revisions).length) void prunePreviews(new Set(Object.keys(revisions)));
+      return revisions;
+    });
+    for (const p of visible) {
       previewStartedRef.current.add(p.id);
-      // One project at a time: decoding several wallpapers together is what runs a phone out of memory.
-      previewQueueRef.current = previewQueueRef.current.then(async () => {
-        if (!previewAliveRef.current) return;
-        try {
-          const { bg, width, height, layers, urls } = await loadProjectPreview(p);
-          if (!previewAliveRef.current) return urls.forEach((url) => URL.revokeObjectURL(url));
-          previewUrlsRef.current.push(...urls);
-          setPreviews((prev) => ({ ...prev, [p.id]: { bg, width, height } }));
-          setThumbDocs((prev) => ({ ...prev, [p.id]: { meta: { id: p.id, name: p.name, width: width || 390, height: height || 844, background: bg }, layers } }));
-        } catch (e) {
-          console.warn(`Preview of ${p.name} failed`, e);
-        }
+      const show = ({ bg, width, height, layers, urls }: ProjectPreview) => {
+        if (!previewAliveRef.current) return urls.forEach((url) => URL.revokeObjectURL(url));
+        previewUrlsRef.current.push(...urls);
+        setPreviews((prev) => ({ ...prev, [p.id]: { bg, width, height } }));
+        setThumbDocs((prev) => ({ ...prev, [p.id]: { meta: { id: p.id, name: p.name, width: width || 390, height: height || 844, background: bg }, layers } }));
+      };
+      void previewRevisionsRef.current.then(async (revisions) => {
+        const revision = revisions[p.id];
+        const stored = revision ? await readPreview(p.id, revision) : null;
+        if (stored) return show(stored);
+        // One project at a time: decoding several wallpapers together is what runs a phone out of memory.
+        previewQueueRef.current = previewQueueRef.current.then(async () => {
+          if (!previewAliveRef.current) return;
+          try {
+            const built = await loadProjectPreview(p);
+            show(built);
+            if (revision && built.complete) await writePreview(p.id, revision, built);
+          } catch (e) {
+            console.warn(`Preview of ${p.name} failed`, e);
+          }
+        });
       });
     }
   }, [filteredProjects, visibleCount]);

@@ -51,6 +51,9 @@ const json = (body: unknown): RequestInit => ({ headers: { "Content-Type": "appl
 export async function listProjects(): Promise<IDBProject[]> {
   return (await (await call("/api/store/projects")).json()).projects
 }
+export async function projectRevisions(): Promise<Record<string, string>> {
+  return (await (await call("/api/store/projects?revisions=1")).json()).revisions
+}
 export async function getProject(id: string): Promise<IDBProject | undefined> {
   const r = await call(P(id))
   if (r.status === 404) return discard(r)
