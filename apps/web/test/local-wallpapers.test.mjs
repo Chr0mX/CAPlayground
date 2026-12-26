@@ -57,3 +57,26 @@ test("a file name keeps its ending in the download header", async () => {
   const { attachment } = await import("@/lib/server/attachment")
   assert.equal(attachment("Sam's (new) wall*.tendies"), "attachment; filename*=UTF-8''Sam%27s%20%28new%29%20wall%2A.tendies")
 })
+
+test("someone who may not download gets the small copy, never the wallpaper's own art", async () => {
+  process.env.AUTH_INTERNAL_SECRET = "test-secret"
+  process.env.AUTH_BYPASS_LOCALHOST = "false"
+  const { NextRequest } = await import("next/server")
+  const { createUser } = await import("@/lib/auth/users")
+  const { createSession } = await import("@/lib/auth/sessions")
+  const route = await import("@/app/api/wallpapers/local/thumbnail/route")
+  const get = async (name, user) => {
+    const { token } = await createSession(user.id, "203.0.113.9", "test")
+    const req = new NextRequest(`https://localhost:3443/api/wallpapers/local/thumbnail?id=${local.localId(name)}`, {
+      headers: { host: "localhost:3443", cookie: `__Secure-caplayground_session=${token}`, "x-cap-peer": "test-secret|203.0.113.9|0|1" },
+    })
+    return route.GET(req, { params: Promise.resolve({}) })
+  }
+  const admin = await createUser({ username: "the-admin", password: "correct horse battery", role: "admin" })
+  const guest = await createUser({ username: "no-groups", password: "correct horse battery", role: "user" })
+  await wallpaper("broken.tendies", { "x.ca/main.caml": "<caml/>", "x.ca/assets/background.png": Buffer.concat([art.subarray(0, 40), Buffer.alloc(200, 7)]) })
+
+  assert.equal((await get("inside.tendies", guest)).headers.get("content-type"), "image/webp")
+  assert.equal((await get("broken.tendies", guest)).status, 404)
+  assert.equal((await get("broken.tendies", admin)).status, 200)
+})
