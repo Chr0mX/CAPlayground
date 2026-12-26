@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState, useCallback } from "react"
+import { useEffect, useMemo, useState, useCallback, useRef } from "react"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -45,6 +45,42 @@ const fileRoute = (id: string | number) => `/api/wallpapers/file?id=${encodeURIC
 function isVideo(src: string) {
   const lower = src.toLowerCase()
   return lower.endsWith(".mp4") || lower.endsWith(".mov") || lower.includes("/video/")
+}
+
+/**
+ * A card's preview video. It gets its address only once it comes near the screen, so that opening the gallery does not
+ * download every preview at once (images do the same with loading="lazy"). It then keeps the address.
+ */
+function PreviewVideo({ src, label }: { src: string; label: string }) {
+  const ref = useRef<HTMLVideoElement>(null)
+  const [near, setNear] = useState(false)
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el || near) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setNear(true)
+      },
+      { rootMargin: "200px" },
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [near])
+
+  return (
+    <video
+      ref={ref}
+      src={near ? src : undefined}
+      className="w-full h-full object-contain"
+      preload="none"
+      autoPlay
+      muted
+      loop
+      playsInline
+      aria-label={label}
+    />
+  )
 }
 
 export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
@@ -399,17 +435,9 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
                 <div className="mb-3 overflow-hidden rounded-md border bg-background">
                   <AspectRatio ratio={1} className="flex items-center justify-center">
                     {isVideo(previewUrl) ? (
-                      <video
-                        src={previewUrl}
-                        className="w-full h-full object-contain"
-                        autoPlay
-                        muted
-                        loop
-                        playsInline
-                        aria-label={`${item.name} preview`}
-                      />
+                      <PreviewVideo src={previewUrl} label={`${item.name} preview`} />
                     ) : (
-                      <img src={previewUrl} alt={`${item.name} preview`} className="w-full h-full object-contain" />
+                      <img loading="lazy" decoding="async" src={previewUrl} alt={`${item.name} preview`} className="w-full h-full object-contain" />
                     )}
                   </AspectRatio>
                 </div>
