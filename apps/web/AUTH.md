@@ -3,14 +3,15 @@
 Everything except `/welcome`, `/tos`, `/privacy`, static assets and the public auth endpoints requires a session.
 Accounts are stored in a **local SQLite file** (`auth.sqlite` in the data folder; needs Node 22.5+) with nothing to set up. To use
 **Supabase** instead, set `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` and apply
-`supabase/migrations/20261221000000_local_auth.sql` (its tables have RLS on with no policies, so the anon key cannot read them).
+`supabase/migrations/20261221000000_local_auth.sql` and `20261222000000_download_stats.sql` (their tables have RLS on with no
+policies, so the anon key cannot read them).
 `AUTH_STORAGE=local|supabase|auto` forces a choice. The same code runs on both; the local mode answers supabase-js's requests
 from SQLite (`lib/auth/local-db.ts`).
 
 ## Settings file
-All settings can live in one file, `caplayground.env` in the repo root (the launcher creates it from `caplayground.env.example` on
-first run; it is not committed). One `KEY=VALUE` per line, `#` for comments, Windows paths exactly as written, restart to apply.
-Real environment variables win over the file. Changing a `NEXT_PUBLIC_*` value makes the launcher rebuild.
+All settings can live in one file, `caplayground.env` in the repo root. It is committed with safe defaults; secrets and per-PC
+changes go in `caplayground.local.env` beside it (git-ignored), which overrides it. One `KEY=VALUE` per line, `#` for comments,
+Windows paths exactly as written, restart to apply. Real environment variables win over both files. Changing a `NEXT_PUBLIC_*` value makes the launcher rebuild.
 
 ## Setup
 1. Nothing is required for local accounts. For Supabase, apply the migration and set the variables above.
@@ -48,6 +49,7 @@ wallpaper again within 30 minutes counts once).
   `handle()`; the two file upload routes skip the middleware, so that large files arrive whole) and, on
   authenticated routes, carry the per-session `X-CSRF-Token`.
 - Brute force: counted from the auth log (per IP, per IP+username, per username), so it works across serverless instances.
+  The same counters limit the current password on a password change and the setup token on first-run setup.
 - Download rule (single place: `lib/auth/permissions.ts`): admin = all; user = union of tags of their groups; no groups or
   no tags = nothing; items with no tags = admin only; `DOWNLOAD_TAG_MATCH=any|all`.
 - Tags: upstream `wallpapers.json` has none, so each wallpaper gets derived `source:<from>` and `creator:<name>` tags plus

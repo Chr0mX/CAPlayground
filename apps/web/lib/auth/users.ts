@@ -121,7 +121,8 @@ export async function updateUser(id: string, patch: { role?: Role; disabled?: bo
   const res = await db().from("auth_users").update(update).eq("id", id).select("*").single()
   const after = unwrap(res, "update user") as DbUser
   // Disabling or demoting takes effect immediately: kill every session.
-  if (after.disabled && !before.disabled) await revokeUserSessions(id)
+  const demoted = before.role === "admin" && after.role !== "admin"
+  if (demoted || (after.disabled && !before.disabled)) await revokeUserSessions(id)
   else clearSessionCache()
   return { before, after }
 }

@@ -161,6 +161,24 @@ function splitTop(s: string): string[] {
   return out
 }
 
+/**
+ * The values of in.(a,"b,c",d). supabase-js puts double quotes around a value that holds a comma or a bracket (and
+ * around no other), and escapes nothing, so exactly those quotes are taken off again.
+ */
+function inList(list: string): string[] {
+  const out: string[] = []
+  let at = 0
+  while (at < list.length) {
+    const quoted = /^"([^]*?)"(?=,|$)/.exec(list.slice(at))
+    const whole = quoted && /[,()]/.test(quoted[1]) ? quoted : null
+    const comma = list.indexOf(",", at)
+    const value = whole ? whole[1] : list.slice(at, comma < 0 ? list.length : comma)
+    out.push(value)
+    at += (whole ? whole[0].length : value.length) + 1
+  }
+  return out
+}
+
 function buildSelect(sel: string | null, base: string) {
   const cols: string[] = []
   const inner: string[] = []
@@ -206,7 +224,7 @@ function cond(col: string, spec: string, params: unknown[]): string {
     case "like": return `${c} LIKE ${p(val.replace(/\*/g, "%"))} ESCAPE '\\'`
     case "is": return `${c} IS ${val === "null" ? "NULL" : val === "true" ? "1" : "0"}`
     case "in": {
-      const items = splitTop(val.slice(1, -1)).map((x) => x.trim().replace(/^"(.*)"$/, "$1"))
+      const items = inList(val.slice(1, -1))
       if (!items.length) return "0"
       return `${c} IN (${items.map((i) => p(filterValue(col, i))).join(", ")})`
     }

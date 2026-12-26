@@ -1,4 +1,4 @@
-import { db, unwrap } from "./db"
+import { db, isUniqueViolation, unwrap } from "./db"
 
 /**
  * Download counters kept in the account database (SQLite or Supabase), used when the upstream Supabase
@@ -17,13 +17,31 @@ export async function countDownload(who: string, itemId: string): Promise<boolea
   seen.set(key, now)
   if (seen.size > 2000) for (const [k, t] of seen) if (now - t >= WINDOW_MS) seen.delete(k)
 
-  const row = unwrap(await db().from("auth_download_stats").select("downloads").eq("item_id", itemId).maybeSingle(), "read download count") as { downloads: number } | null
-  if (row) {
-    unwrap(await db().from("auth_download_stats").update({ downloads: row.downloads + 1, updated_at: new Date().toISOString() }).eq("item_id", itemId).select("item_id"), "update download count")
-  } else {
-    unwrap(await db().from("auth_download_stats").insert({ item_id: itemId, downloads: 1 }).select("item_id"), "insert download count")
-  }
+  await addOne(itemId)
   return true
+}
+
+/**
+ * Read, then write only if the count is still what was read (a first row: only if nobody else made it meanwhile), so
+ * that downloads arriving together are each counted on SQLite and on Supabase alike.
+ */
+async function addOne(itemId: string) {
+  const table = () => db().from("auth_download_stats")
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const row = unwrap(await table().select("downloads").eq("item_id", itemId).maybeSingle(), "read download count") as { downloads: number } | null
+    if (!row) {
+      const created = await table().insert({ item_id: itemId, downloads: 1 }).select("item_id")
+      if (isUniqueViolation(created.error)) continue
+      unwrap(created, "insert download count")
+      return
+    }
+    const updated = await table()
+      .update({ downloads: row.downloads + 1, updated_at: new Date().toISOString() })
+      .eq("item_id", itemId)
+      .eq("downloads", row.downloads)
+      .select("item_id")
+    if ((unwrap(updated, "update download count") as unknown[]).length) return
+  }
 }
 
 export async function allDownloadStats(): Promise<{ id: string; downloads: number }[]> {

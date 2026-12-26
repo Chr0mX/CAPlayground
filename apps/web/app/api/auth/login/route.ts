@@ -1,6 +1,6 @@
 import { logAuthEvent } from "@/lib/auth/authlog"
 import { ensureInitialAdminFromEnv } from "@/lib/auth/bootstrap"
-import { fail, handle, noStoreJson, readJson, setSessionCookie, str } from "@/lib/auth/guard"
+import { fail, handle, noStoreJson, readJson, setSessionCookie, str, tooManyAttempts } from "@/lib/auth/guard"
 import { verifyAgainstDummy, verifyPassword, usernameKey } from "@/lib/auth/password"
 import { checkLoginRateLimit, RATE_LIMITED_DETAIL } from "@/lib/auth/ratelimit"
 import { createSession } from "@/lib/auth/sessions"
@@ -20,9 +20,7 @@ export const POST = handle({ auth: "none" }, async ({ req, ip, userAgent }) => {
   const rl = await checkLoginRateLimit(ip, key)
   if (rl.limited) {
     await logAuthEvent({ event: "login_failure", attemptedUsername: key, ip, userAgent, detail: RATE_LIMITED_DETAIL })
-    const res = fail(429, `Too many failed attempts. Try again in about ${Math.max(1, Math.ceil(rl.retryAfterSec / 60))} minutes.`)
-    res.headers.set("Retry-After", String(rl.retryAfterSec))
-    return res
+    return tooManyAttempts(rl.retryAfterSec)
   }
 
   const user = await findUserByName(key)

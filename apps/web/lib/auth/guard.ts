@@ -26,7 +26,13 @@ export function parseCookies(header: string | null): Record<string, string> {
     const i = part.indexOf("=")
     if (i < 0) continue
     const k = part.slice(0, i).trim()
-    if (k && !(k in out)) out[k] = decodeURIComponent(part.slice(i + 1).trim())
+    if (!k || k in out) continue
+    const raw = part.slice(i + 1).trim()
+    try {
+      out[k] = decodeURIComponent(raw)
+    } catch {
+      out[k] = raw // not ours: any other app on this host name can set a cookie that is not percent-encoded
+    }
   }
   return out
 }
@@ -160,6 +166,13 @@ export function handle(opts: Opts, fn: (c: HandlerCtx) => Promise<Response>) {
       return fail(500, "Internal server error.")
     }
   }
+}
+
+/** The answer to a caller that has used up its guesses (see ratelimit.ts). */
+export function tooManyAttempts(retryAfterSec: number): NextResponse {
+  const res = fail(429, `Too many failed attempts. Try again in about ${Math.max(1, Math.ceil(retryAfterSec / 60))} minutes.`)
+  res.headers.set("Retry-After", String(retryAfterSec))
+  return res
 }
 
 export async function readJson<T = Record<string, unknown>>(req: Request): Promise<T> {
