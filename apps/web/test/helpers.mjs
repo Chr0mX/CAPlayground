@@ -12,6 +12,10 @@ export function dataFolder() {
   delete process.env.IMPORTS_DIR
   delete process.env.AUTH_DB_PATH
   process.env.AUTH_STORAGE = "local"
-  after(() => rmSync(root, { recursive: true, force: true }))
+  after(() => {
+    try {
+      rmSync(root, { recursive: true, force: true })
+    } catch {} // Windows does not delete the account database while this process still has it open
+  })
   return root
 }
