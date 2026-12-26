@@ -11,7 +11,7 @@ import { ASSET_MANIFEST_XML, CA_FOLDERS, INDEX_XML, caKeysFor, type CaKey } from
 import { serializeCAML } from "@/lib/ca/serialize/serializeCAML"
 import { fillPackage, PACKAGE_FILE } from "@/lib/ca/tendies-package"
 import { collectReferencedAssets, normalize } from "@/lib/editor/file-utils"
-import { listLibrary, listUserImports, safeFileName } from "@/lib/server/import-store"
+import { importsDir, listLibrary, listUserImports, safeFileName } from "@/lib/server/import-store"
 import { maxFileBytes } from "@/lib/server/project-store"
 import { hasContainers, loadDoc, saveMissingCas } from "./document.ts"
 import { listProjects, projectFiles, readBytes, removeProject, roots, saveMeta, writeFileInProject, type ProjectMeta } from "./store.ts"
@@ -93,7 +93,7 @@ export async function exportProject(meta: ProjectMeta, format: "tendies" | "ca")
 export async function importSources() {
   const { data } = roots()
   const [library, userImports] = await Promise.all([listLibrary(), listUserImports()])
-  return { library_folder: path.join(data, "imports"), library, user_imports_folder: path.join(data, "user imports"), user_imports: userImports }
+  return { library_folder: importsDir(), library, user_imports_folder: path.join(data, "user imports"), user_imports: userImports }
 }
 
 const IMPORTABLE = /\.(tendies|ca|zip)$/i
@@ -102,8 +102,8 @@ async function resolveImport(file: string): Promise<string> {
   if (!IMPORTABLE.test(file)) throw new Error("Only .tendies, .ca and .zip files can be imported.")
   if (path.isAbsolute(file)) return file
   const clean = safeFileName(file, IMPORTABLE)
-  for (const folder of ["imports", "user imports"]) {
-    const candidate = path.join(roots().data, folder, clean)
+  for (const folder of [importsDir()!, path.join(roots().data, "user imports")]) {
+    const candidate = path.join(folder, clean)
     if (await stat(candidate).catch(() => null)) return candidate
   }
   throw new Error(`"${file}" is in neither the imports nor the user imports folder. Use list_import_files, or give an absolute path.`)

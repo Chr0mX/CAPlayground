@@ -17,7 +17,7 @@ const require = createRequire(import.meta.url)
 
 require(path.join(repo, "scripts", "load-config.cjs")).loadConfig()
 // A relative folder means relative to where the web server runs, not to wherever the MCP client started this.
-for (const key of ["CAPLAYGROUND_DIR", "PROJECTS_DIR"]) {
+for (const key of ["CAPLAYGROUND_DIR", "PROJECTS_DIR", "IMPORTS_DIR"]) {
   const value = process.env[key]
   if (value && value.toLowerCase() !== "browser") process.env[key] = path.resolve(web, value)
 }

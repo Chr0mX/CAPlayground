@@ -97,6 +97,7 @@ All settings live in `caplayground.env` in the repository root: safe defaults, c
 | `PORT` | `3000` | Port to listen on |
 | `HTTPS_PORT` | `3443` | Port for HTTPS with the self-made certificate; `off` to stop it |
 | `CAPLAYGROUND_DIR` | `projects-data` | Data folder (see below); `browser` keeps projects in each browser |
+| `IMPORTS_DIR` | `projects-data/imports` | Folder behind the gallery's Local tab |
 | `AUTH_STORAGE` | `auto` | `auto`, `local` (SQLite file) or `supabase` |
 | `AUTH_STARTUP_ADMIN` | `true` | Create `admin` with a random password on first start |
 | `AUTH_BYPASS_LOCALHOST` | `true` | Signed in automatically on the server PC |
@@ -111,9 +112,11 @@ The complete list, with explanations, the reverse-proxy example and a test check
 projects-data/            (git-ignored; set CAPLAYGROUND_DIR to move it)
   auth.sqlite             accounts, passkeys, groups, auth log
   projects/<id>/          your projects, shared by all accounts
-  imports/                read-only .tendies library; drop files in
+  imports/                .tendies / .ca files for the gallery's Local tab; drop files in
   user imports/           .tendies / .ca / .zip files imported in the editor
 ```
+
+**Local wallpapers:** put `.tendies` or zipped `.ca` files in `imports/` and open the Local tab on `/wallpapers`. A picture with the same name (`sunset.png` next to `sunset.tendies`) becomes its thumbnail. Admins can download them; other accounts need a group with the tag `source:local`.
 
 To back up, copy the folder while the server is stopped. Projects from older layouts (`projects.txt`, `projects-data/local`, per-account folders) are moved into `projects/` automatically on first use.
 

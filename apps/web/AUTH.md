@@ -51,7 +51,7 @@ wallpaper again within 30 minutes counts once).
 - Download rule (single place: `lib/auth/permissions.ts`): admin = all; user = union of tags of their groups; no groups or
   no tags = nothing; items with no tags = admin only; `DOWNLOAD_TAG_MATCH=any|all`.
 - Tags: upstream `wallpapers.json` has none, so each wallpaper gets derived `source:<from>` and `creator:<name>` tags plus
-  admin-assigned tags (Groups page, "Library tags"). Downloads go through `/api/wallpapers/file?id=` which authorises,
+  admin-assigned tags (Groups page, "Library tags"). Files of the Local tab carry `source:local` in the same way. Downloads go through `/api/wallpapers/file?id=` which authorises,
   logs `download_denied` on 403, then pipes the upstream body with `Range` forwarded (206 / Content-Range preserved).
   The upstream raw GitHub URLs remain public; this gates the app, not GitHub.
 - Streaming: middleware only allows/redirects; it never buffers or touches bodies. The session lookup is read-only (a
@@ -92,11 +92,19 @@ Set `CAPLAYGROUND_DIR` (the Windows launcher reads it from `caplayground.txt` in
 ```
 projects-data\            (or wherever the root points)
   projects\<project id>\        meta.json + the project's files, shared by every signed-in account
-  imports\                      read-only .tendies library: drop files here (API: /api/store/imports, no UI yet)
+  imports\                      read-only .tendies / .ca library: drop files here (the gallery's Local tab)
   user imports\                 .tendies / .ca / .zip files imported in the editor (saved automatically)
 ```
 `PROJECTS_DIR` overrides only the projects folder. Paths are validated (no `..`, absolute or backslash paths), writes are atomic and
 each file is capped by `PROJECT_MAX_FILE_MB` (default 256). Projects are not separated per account: any signed-in user can open any project.
+
+**Local wallpapers.** `/wallpapers` has a Local tab listing the `.tendies` and `.ca` files directly inside `imports\`
+(`IMPORTS_DIR` moves it). A `.ca` file must be a zip archive; unpacked `.ca` folders, dotfiles and files that are not a
+complete wallpaper archive are skipped, the latter with a warning in the server terminal. The thumbnail is an image of the
+same name beside the file (`sunset.tendies` + `sunset.png`; also `.jpg`, `.jpeg`, `.webp`, `.gif`; up to 8 MB), else the best picture
+inside the archive, else a placeholder. Links that lead out of the folder are refused. Downloading and opening follow the
+group rules above: every file carries the tag `source:local`, plus any tag an admin gives it on the Groups page. Its id is
+derived from the file name, so renaming a file drops those extra tags.
 
 One-time migration at first use: project folders found in the older locations (`projects.txt`, `projects-data/`, passed by the launcher
 as `CAP_LEGACY_PROJECTS_DIRS`, plus account sub-folders such as `<projects>/<account>/<id>`) are **moved** into `projects\<id>`;

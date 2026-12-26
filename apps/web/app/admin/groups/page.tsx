@@ -180,7 +180,7 @@ export default function GroupsPage() {
         <CardHeader>
           <CardTitle className="text-lg">Library tags</CardTitle>
           <CardDescription>
-            The upstream wallpaper list has no tags, so every wallpaper automatically carries <code>source:&lt;origin&gt;</code> and <code>creator:&lt;name&gt;</code> tags. Add your own tags here to build custom download groups.
+            The upstream wallpaper list has no tags, so every wallpaper automatically carries <code>source:&lt;origin&gt;</code> and <code>creator:&lt;name&gt;</code> tags. Files in the server's imports folder (the gallery's Local tab) carry <code>source:local</code>. Add your own tags here to build custom download groups.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">

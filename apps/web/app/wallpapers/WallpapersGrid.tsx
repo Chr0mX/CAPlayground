@@ -8,7 +8,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import Link from "next/link"
 import { AspectRatio } from "@/components/ui/aspect-ratio"
 import { useSearchParams, useRouter } from "next/navigation"
-import { Upload, Edit, Download, X, Copy, Check, Youtube } from "lucide-react"
+import { Upload, Edit, Download, X, Copy, Check, Youtube, FileArchive } from "lucide-react"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { SubmitWallpaperDialog } from "./SubmitWallpaperDialog"
 import {
   Dialog,
@@ -32,6 +33,17 @@ interface WallpaperItem {
   preview: string
   date: number
   from: string
+  /** Set for files of the server's imports folder (the Local tab); absent for community wallpapers. */
+  local?: { format: "tendies" | "ca"; size: number; allowed: boolean }
+}
+
+/** What /api/wallpapers/local answers. */
+interface LocalListing {
+  folder: string | null
+  extensions: string[]
+  unpackedFolders: number
+  error?: string
+  items: Array<{ id: string; name: string; fileName: string; format: "tendies" | "ca"; size: number; mtime: string; thumbnail: string | null; allowed: boolean }>
 }
 
 interface WallpapersResponse {
@@ -41,6 +53,9 @@ interface WallpapersResponse {
 
 // Authorised download endpoint: checks the user's groups, then streams the file (Range supported).
 const fileRoute = (id: string | number) => `/api/wallpapers/file?id=${encodeURIComponent(String(id))}`
+const downloadRoute = (item: WallpaperItem) => (item.local ? `/api/wallpapers/local/file?id=${encodeURIComponent(String(item.id))}` : fileRoute(item.id))
+
+const formatSize = (bytes: number) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`)
 
 function isVideo(src: string) {
   const lower = src.toLowerCase()
@@ -83,7 +98,29 @@ function PreviewVideo({ src, label }: { src: string; label: string }) {
   )
 }
 
-export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
+/** A Local card's picture, or a placeholder when the file has none that can be shown. */
+function LocalPreview({ src, label, format }: { src: string; label: string; format: string }) {
+  const [failed, setFailed] = useState(false)
+  if (!src || failed) {
+    return (
+      <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-muted-foreground" role="img" aria-label={label}>
+        <FileArchive className="h-10 w-10" />
+        <span className="text-sm">.{format}</span>
+      </div>
+    )
+  }
+  return <img loading="lazy" decoding="async" src={src} alt={label} onError={() => setFailed(true)} className="w-full h-full object-contain" />
+}
+
+/** A single .ca package, in the shape unpackTendies returns, so both formats are imported by the same code. */
+async function unpackCaFile(blob: Blob) {
+  const { unpackCA } = await import('@/lib/ca/ca-file')
+  const bundle = await unpackCA(blob)
+  const gyro = bundle.root.children?.some((c) => c.name === 'BACKGROUND' || c.name === 'FLOATING')
+  return { project: bundle.project, floating: gyro ? undefined : bundle, background: undefined, wallpaper: gyro ? bundle : undefined, keptPackage: undefined }
+}
+
+export function WallpapersGrid({ data }: { data: WallpapersResponse | null }) {
   const supabase = getSupabaseBrowserClient()
   const searchParams = useSearchParams()
   const router = useRouter()
@@ -112,6 +149,42 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
       })
       .catch(() => {})
   }, [])
+  const tabParam = searchParams?.get("tab") === "local" ? "local" : "community"
+  const [tab, setTab] = useState<"community" | "local">(tabParam)
+  useEffect(() => setTab(tabParam), [tabParam])
+
+  // Loaded separately from the community list, so that either one can fail without hiding the other.
+  const [listing, setListing] = useState<LocalListing | null>(null)
+  const [listingFailed, setListingFailed] = useState(false)
+  useEffect(() => {
+    fetch('/api/wallpapers/local', { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((l: LocalListing) => setListing(l))
+      .catch((err) => {
+        console.error('Failed to load local wallpapers:', err)
+        setListingFailed(true)
+      })
+  }, [])
+  const localWallpapers = useMemo<WallpaperItem[]>(
+    () =>
+      (listing?.items ?? []).map((w) => ({
+        id: w.id,
+        name: w.name,
+        creator: "",
+        description: w.fileName,
+        file: w.fileName,
+        preview: w.thumbnail ?? "",
+        date: Date.parse(w.mtime),
+        from: "local",
+        local: { format: w.format, size: w.size, allowed: w.allowed },
+      })),
+    [listing],
+  )
+  const previewUrlOf = (item: WallpaperItem) => (item.local ? item.preview : `${data?.base_url}${item.preview}`)
+  const allowedToGet = (item: WallpaperItem) => (item.local ? item.local.allowed : canGet(item.id))
+  // Download counts exist only for community wallpapers.
+  const sort = tab === "local" && (sortBy === "downloads" || sortBy === "least-downloads") ? "newest" : sortBy
+
   const [expandedWallpaper, setExpandedWallpaper] = useState<WallpaperItem | null>(null)
   const [copiedWallpaperId, setCopiedWallpaperId] = useState<string | number | null>(null)
 
@@ -135,15 +208,15 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
   const handleOpenInEditor = useCallback(async (item: WallpaperItem) => {
     try {
       setImportingWallpaper(item.name)
-      trackDownload(String(item.id), item.name)
+      if (!item.local) trackDownload(String(item.id), item.name)
 
-      const response = await fetch(fileRoute(item.id))
+      const response = await fetch(downloadRoute(item))
       if (response.status === 403) throw new Error('Your groups do not allow downloading this wallpaper')
       if (!response.ok) throw new Error('Failed to download wallpaper')
       const blob = await response.blob()
 
       const { unpackTendies } = await import('@/lib/ca/ca-file')
-      const tendies = await unpackTendies(blob)
+      const tendies = item.local?.format === "ca" ? await unpackCaFile(blob) : await unpackTendies(blob)
 
       const id = Date.now().toString()
       const name = await ensureUniqueProjectName(item.name || "Imported Wallpaper")
@@ -187,7 +260,10 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
         )
       }
 
-      const creditComment = `<!--\n  Original wallpaper: ${item.name}\n  Created by: ${item.creator}\n  Imported from CAPlayground Gallery\n-->\n`
+      // "--" would end an XML comment early, and a file name may well contain it.
+      const creditComment = item.local
+        ? `<!--\n  Imported from the local file: ${item.file.replace(/-{2,}/g, "-")}\n-->\n`
+        : `<!--\n  Original wallpaper: ${item.name}\n  Created by: ${item.creator}\n  Imported from CAPlayground Gallery\n-->\n`
 
       if (tendies.wallpaper) {
         const camlWallpaper = await mkCaml(tendies.wallpaper as CAProjectBundle, 'Wallpaper');
@@ -255,10 +331,10 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
     } finally {
       setImportingWallpaper(null)
     }
-  }, [data.base_url, router, trackDownload])
+  }, [router, trackDownload])
 
   const handleCopyLink = useCallback((item: WallpaperItem) => {
-    const url = `${window.location.origin}/wallpapers?id=${item.id}`
+    const url = `${window.location.origin}/wallpapers?${item.local ? "tab=local&" : ""}id=${item.id}`
     navigator.clipboard.writeText(url).then(() => {
       setCopiedWallpaperId(item.id)
       toast({
@@ -276,14 +352,22 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
     })
   }, [toast])
 
-  useEffect(() => {
-    const initial = (searchParams?.get("q") || "").trim()
-    setQ(initial)
+  // Only a change of ?q= sets the search box, so that opening a card or switching tabs keeps what was typed.
+  const queryParam = (searchParams?.get("q") || "").trim()
+  useEffect(() => setQ(queryParam), [queryParam])
 
+  // A shared link to a Local wallpaper opens once the folder's list is here.
+  const idParam = searchParams?.get("id")
+  useEffect(() => {
+    const wallpaper = localWallpapers.find(w => w.id === idParam)
+    if (wallpaper) setExpandedWallpaper(wallpaper)
+  }, [idParam, localWallpapers])
+
+  useEffect(() => {
     const wallpaperId = searchParams?.get("id")
     const action = searchParams?.get("action")
 
-    if (wallpaperId && data.wallpapers) {
+    if (wallpaperId && data?.wallpapers) {
       const wallpaper = data.wallpapers.find(w => String(w.id) === wallpaperId)
       if (wallpaper) {
         if (action === 'edit') {
@@ -297,7 +381,7 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
         }
       }
     }
-  }, [searchParams, data.wallpapers, handleOpenInEditor, router])
+  }, [searchParams, data?.wallpapers, handleOpenInEditor, router])
 
   useEffect(() => {
     fetch('/api/wallpapers/stats')
@@ -352,7 +436,7 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
 
   const filtered = useMemo(() => {
     const t = q.trim().toLowerCase()
-    let result = data.wallpapers
+    let result = tab === "local" ? localWallpapers : (data?.wallpapers ?? [])
 
     if (t) {
       result = result.filter((w) => {
@@ -363,27 +447,44 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
       })
     }
 
-    if (sortBy === 'downloads' || sortBy === 'least-downloads') {
+    if (sort === 'downloads' || sort === 'least-downloads') {
       result = [...result].sort((a, b) => {
         const aDownloads = downloadStats[String(a.id)] || 0
         const bDownloads = downloadStats[String(b.id)] || 0
-        return sortBy === 'downloads'
+        return sort === 'downloads'
           ? bDownloads - aDownloads
           : aDownloads - bDownloads
       })
-    } else if (sortBy === 'newest') {
+    } else if (sort === 'newest') {
       result = [...result].reverse().sort((a, b) => b.date - a.date)
     } else {
       result = [...result].sort((a, b) => a.date - b.date)
     }
 
     return result
-  }, [q, data.wallpapers, sortBy, downloadStats])
+  }, [q, tab, data?.wallpapers, localWallpapers, sort, downloadStats])
 
   return (
-    <div className="space-y-6">
+    <Tabs
+      value={tab}
+      onValueChange={(value) => {
+        setTab(value as "community" | "local")
+        const params = new URLSearchParams(window.location.search)
+        if (value === "local") params.set("tab", "local")
+        else params.delete("tab")
+        params.delete("id")
+        router.replace(params.toString() ? `/wallpapers?${params.toString()}` : "/wallpapers", { scroll: false })
+      }}
+      className="gap-6"
+    >
       <div className="max-w-xl mx-auto w-full space-y-3">
-        {AUTH_ENABLED && (
+        <div className="flex justify-center">
+          <TabsList aria-label="Wallpaper source">
+            <TabsTrigger value="community" className="px-4">Community</TabsTrigger>
+            <TabsTrigger value="local" className="px-4">Local</TabsTrigger>
+          </TabsList>
+        </div>
+        {AUTH_ENABLED && tab === "community" && (
           <div className="flex justify-center">
             <Button onClick={() => setIsSubmitDialogOpen(true)} className="gap-2">
               <Upload className="h-4 w-4" />
@@ -399,7 +500,7 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
             className="flex-1"
           />
           <Select
-            value={sortBy}
+            value={sort}
             onValueChange={(value: 'default' | 'newest' | 'downloads' | 'least-downloads') => setSortBy(value)}
           >
             <SelectTrigger className="w-[180px] bg-background border shadow-sm">
@@ -408,18 +509,42 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
             <SelectContent>
               <SelectItem value="default">Oldest to Newest</SelectItem>
               <SelectItem value="newest">Newest to Oldest</SelectItem>
-              <SelectItem value="downloads">Most Downloads</SelectItem>
-              <SelectItem value="least-downloads">Least Downloads</SelectItem>
+              {tab === "community" && <SelectItem value="downloads">Most Downloads</SelectItem>}
+              {tab === "community" && <SelectItem value="least-downloads">Least Downloads</SelectItem>}
             </SelectContent>
           </Select>
         </div>
       </div>
 
+      <TabsContent value={tab} className="space-y-6">
+      {tab === "community" && !data && (
+        <p className="max-w-xl mx-auto text-center text-sm text-muted-foreground">Unable to load wallpapers right now. Please try again later.</p>
+      )}
+      {tab === "local" && !listing && !listingFailed && <p className="text-center text-sm text-muted-foreground">Loading...</p>}
+      {tab === "local" && (listingFailed || listing?.error) && (
+        <p className="max-w-xl mx-auto text-center text-sm text-muted-foreground">{listing?.error ?? "Unable to load local wallpapers right now. Please try again later."}</p>
+      )}
+      {tab === "local" && listing && !listing.error && listing.items.length === 0 && (
+        <div className="max-w-xl mx-auto border border-dashed border-border/70 rounded-lg py-6 px-4 text-center text-sm text-muted-foreground">
+          {listing.folder === null ? (
+            <p>Local wallpapers need server storage, which is off. Set IMPORTS_DIR or CAPLAYGROUND_DIR on the server.</p>
+          ) : (
+            <>
+              <p>No local wallpapers yet.</p>
+              <p className="mt-1">Put {listing.extensions.join(" or ")} files in <code className="break-all">{listing.folder}</code>.</p>
+            </>
+          )}
+        </div>
+      )}
+      {tab === "local" && !!listing?.unpackedFolders && (
+        <p className="text-center text-sm text-muted-foreground">Unpacked .ca folders are not shown. Zip the folder's contents into a .ca file.</p>
+      )}
+
       <div className="grid gap-6 sm:gap-7 md:gap-8 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
         {filtered.map((item) => {
-          const previewUrl = `${data.base_url}${item.preview}`
-          const fileUrl = fileRoute(item.id)
-          const allowed = canGet(item.id)
+          const previewUrl = previewUrlOf(item)
+          const fileUrl = downloadRoute(item)
+          const allowed = allowedToGet(item)
           return (
             <Card
               key={`${item.name}-${item.file}`}
@@ -434,7 +559,9 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
               <CardContent className="p-4">
                 <div className="mb-3 overflow-hidden rounded-md border bg-background">
                   <AspectRatio ratio={1} className="flex items-center justify-center">
-                    {isVideo(previewUrl) ? (
+                    {item.local ? (
+                      <LocalPreview key={previewUrl} src={previewUrl} label={`${item.name} preview`} format={item.local.format} />
+                    ) : isVideo(previewUrl) ? (
                       <PreviewVideo src={previewUrl} label={`${item.name} preview`} />
                     ) : (
                       <img loading="lazy" decoding="async" src={previewUrl} alt={`${item.name} preview`} className="w-full h-full object-contain" />
@@ -444,7 +571,9 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
 
                 <h3 className="font-medium line-clamp-1 mb-1">{item.name}</h3>
                 <p className="text-xs text-muted-foreground line-clamp-2 mb-2">
-                  by {item.creator} (submitted on {item.from})
+                  {item.local
+                    ? `.${item.local.format} · ${formatSize(item.local.size)} · ${new Date(item.date).toLocaleDateString()}`
+                    : `by ${item.creator} (submitted on ${item.from})`}
                 </p>
                 {downloadStats[String(item.id)] > 0 && (
                   <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-3">
@@ -460,12 +589,12 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
                     disabled={!allowed}
                     onClick={(e) => {
                       e.stopPropagation()
-                      trackDownload(String(item.id), item.name)
+                      if (!item.local) trackDownload(String(item.id), item.name)
                       window.open(fileUrl, '_blank')
                     }}
                   >
                     <Download className="h-4 w-4 mr-2" />
-                    Download .tendies
+                    Download .{item.local?.format ?? "tendies"}
                   </Button>
                   <Button
                     variant="outline"
@@ -496,6 +625,7 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
           )
         })}
       </div>
+      </TabsContent>
 
       <SubmitWallpaperDialog
         open={isSubmitDialogOpen}
@@ -516,15 +646,17 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
       }}>
         <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
           {expandedWallpaper && (() => {
-            const previewUrl = `${data.base_url}${expandedWallpaper.preview}`
-            const fileUrl = fileRoute(expandedWallpaper.id)
-            const allowed = canGet(expandedWallpaper.id)
+            const previewUrl = previewUrlOf(expandedWallpaper)
+            const fileUrl = downloadRoute(expandedWallpaper)
+            const allowed = allowedToGet(expandedWallpaper)
             return (
               <>
                 <DialogHeader>
                   <DialogTitle className="text-2xl">{expandedWallpaper.name}</DialogTitle>
                   <DialogDescription className="text-base">
-                    by {expandedWallpaper.creator} (submitted on {expandedWallpaper.from})
+                    {expandedWallpaper.local
+                      ? `.${expandedWallpaper.local.format} · ${formatSize(expandedWallpaper.local.size)} · ${new Date(expandedWallpaper.date).toLocaleDateString()}`
+                      : `by ${expandedWallpaper.creator} (submitted on ${expandedWallpaper.from})`}
                   </DialogDescription>
                 </DialogHeader>
 
@@ -532,7 +664,9 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
                   {/* Preview */}
                   <div className="overflow-hidden rounded-lg border bg-background">
                     <AspectRatio ratio={1} className="flex items-center justify-center">
-                      {isVideo(previewUrl) ? (
+                      {expandedWallpaper.local ? (
+                        <LocalPreview key={previewUrl} src={previewUrl} label={`${expandedWallpaper.name} preview`} format={expandedWallpaper.local.format} />
+                      ) : isVideo(previewUrl) ? (
                         <video
                           src={previewUrl}
                           className="w-full h-full object-contain"
@@ -568,7 +702,7 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
                   )}
 
                   {/* Action Buttons */}
-                  {perm && !allowed && (
+                  {(expandedWallpaper.local || perm) && !allowed && (
                     <p className="text-sm text-muted-foreground">Your groups do not allow downloading this wallpaper.</p>
                   )}
                   <div className="flex flex-col gap-3">
@@ -576,12 +710,12 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
                       className="w-full"
                       disabled={!allowed}
                       onClick={() => {
-                        trackDownload(String(expandedWallpaper.id), expandedWallpaper.name)
+                        if (!expandedWallpaper.local) trackDownload(String(expandedWallpaper.id), expandedWallpaper.name)
                         window.open(fileUrl, '_blank')
                       }}
                     >
                       <Download className="h-4 w-4 mr-2" />
-                      Download .tendies
+                      Download .{expandedWallpaper.local?.format ?? "tendies"}
                     </Button>
                     <Button
                       variant="outline"
@@ -627,6 +761,6 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse }) {
           })()}
         </DialogContent>
       </Dialog>
-    </div>
+    </Tabs>
   )
 }

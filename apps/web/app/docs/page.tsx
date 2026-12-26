@@ -125,7 +125,7 @@ export default function DocsPage() {
             <p>Everything is in one data folder (default: <code>projects-data</code> next to the launcher):</p>
             <ul>
               <li><code>projects\&lt;id&gt;</code>: one folder per project, shared by all accounts.</li>
-              <li><code>imports</code>: a read-only library of <code>.tendies</code> files. Drop files in; they are not modified.</li>
+              <li><code>imports</code>: a read-only library of <code>.tendies</code> and <code>.ca</code> (zipped) files, shown on the gallery&apos;s Local tab. Drop files in, with an optional picture of the same name; they are not modified. Members need the <code>source:local</code> tag through a group to download them.</li>
               <li><code>user imports</code>: copies of files imported through the editor.</li>
               <li><code>auth.sqlite</code>: accounts, passkeys, groups and the Auth Log (when using local accounts).</li>
             </ul>

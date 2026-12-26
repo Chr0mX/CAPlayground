@@ -157,17 +157,10 @@ export default async function WallpapersPage() {
                 </p>
               </div>
 
-              {!data && (
-                <div className="max-w-xl mx-auto text-center text-sm text-muted-foreground">
-                  Unable to load wallpapers right now. Please try again later.
-                </div>
-              )}
-
-              {data && (
-                <Suspense fallback={<div className="text-center text-muted-foreground">Loading...</div>}>
-                  <WallpapersGrid data={data} />
-                </Suspense>
-              )}
+              {/* Rendered without the community list too: the Local tab does not depend on it. */}
+              <Suspense fallback={<div className="text-center text-muted-foreground">Loading...</div>}>
+                <WallpapersGrid data={data} />
+              </Suspense>
             </div>
           </section>
         </main>

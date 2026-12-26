@@ -21,6 +21,18 @@ interface RawItem {
   tags?: unknown
 }
 
+/** Carried by every file of the imports folder, so a group can be allowed to download them all. */
+export const LOCAL_SOURCE_TAG = "source:local"
+
+// Without auth storage (e.g. local dev on the bypass) there are no admin-assigned tags; admins can still download.
+const assignedTags = async () => (isAuthStorageConfigured() ? await getItemTagMap() : new Map<string, string[]>())
+
+/** Files of the imports folder as library items, so groups and admin-assigned tags apply to them as to gallery items. */
+export async function localLibraryItems(files: ReadonlyArray<{ id: string; name: string }>): Promise<LibraryItem[]> {
+  const dbTags = await assignedTags()
+  return files.map(({ id, name }) => ({ id, name, fileUrl: "", tags: [...new Set([LOCAL_SOURCE_TAG, ...(dbTags.get(id) || [])])] }))
+}
+
 /**
  * The library is the upstream wallpapers.json. A wallpaper's effective tags are the union of:
  *   - `tags` in the JSON, if upstream ever adds it (today it has none)
@@ -32,8 +44,7 @@ export async function loadLibrary(): Promise<Map<string, LibraryItem>> {
   if (!res.ok) throw new AuthError(502, "Could not load the wallpaper library.")
   const data = (await res.json()) as { base_url?: string; wallpapers?: RawItem[] }
   if (!data || typeof data.base_url !== "string" || !Array.isArray(data.wallpapers)) throw new AuthError(502, "Unexpected library format.")
-  // Without auth storage (e.g. local dev on the bypass) there are no admin-assigned tags; admins can still download.
-  const dbTags = isAuthStorageConfigured() ? await getItemTagMap() : new Map<string, string[]>()
+  const dbTags = await assignedTags()
   const out = new Map<string, LibraryItem>()
   for (const w of data.wallpapers) {
     if (w.id === undefined || typeof w.file !== "string") continue
