@@ -24,6 +24,7 @@ export async function generateMetadata({
       const wallpapersRes = await fetch(WALLPAPERS_JSON_URL, {
         next: { revalidate },
         headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(5000),
       })
 
       if (wallpapersRes.ok) {
@@ -119,9 +120,11 @@ interface WallpapersResponse {
 
 async function getWallpapers(): Promise<WallpapersResponse | null> {
   try {
+    // Without a limit a stalled GitHub holds back the whole page, the Local tab with it.
     const res = await fetch(WALLPAPERS_JSON_URL, {
       next: { revalidate },
       headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(5000),
     })
     if (!res.ok) return null
     const data = (await res.json()) as WallpapersResponse

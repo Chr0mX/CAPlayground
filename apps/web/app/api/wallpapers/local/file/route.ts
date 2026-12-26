@@ -3,6 +3,7 @@ import { Readable } from "node:stream"
 import { authorizeDownload } from "@/lib/auth/downloads"
 import { fail, handle } from "@/lib/auth/guard"
 import { localLibraryItems } from "@/lib/auth/library"
+import { attachment } from "@/lib/server/attachment"
 import { findLocalWallpaper } from "@/lib/server/local-wallpapers"
 
 export const runtime = "nodejs"
@@ -19,7 +20,7 @@ export const GET = handle({ auth: "user" }, async ({ req, auth }) => {
   const etag = `"${found.size.toString(16)}-${Math.floor(found.mtimeMs).toString(16)}"`
   const headers: Record<string, string> = {
     "Content-Type": "application/octet-stream",
-    "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(found.fileName)}`,
+    "Content-Disposition": attachment(found.fileName),
     "Accept-Ranges": "bytes",
     ETag: etag,
     "Last-Modified": new Date(found.mtimeMs).toUTCString(),

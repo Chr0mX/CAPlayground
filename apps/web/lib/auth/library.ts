@@ -40,9 +40,14 @@ export async function localLibraryItems(files: ReadonlyArray<{ id: string; name:
  *   - admin-assigned tags stored in auth_item_tags
  */
 export async function loadLibrary(): Promise<Map<string, LibraryItem>> {
-  const res = await fetch(WALLPAPERS_JSON_URL, { next: { revalidate: 1800 }, headers: { Accept: "application/json" } })
-  if (!res.ok) throw new AuthError(502, "Could not load the wallpaper library.")
-  const data = (await res.json()) as { base_url?: string; wallpapers?: RawItem[] }
+  let data: { base_url?: string; wallpapers?: RawItem[] }
+  try {
+    const res = await fetch(WALLPAPERS_JSON_URL, { next: { revalidate: 1800 }, headers: { Accept: "application/json" }, signal: AbortSignal.timeout(5000) })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    data = await res.json()
+  } catch {
+    throw new AuthError(502, "Could not load the wallpaper library.")
+  }
   if (!data || typeof data.base_url !== "string" || !Array.isArray(data.wallpapers)) throw new AuthError(502, "Unexpected library format.")
   const dbTags = await assignedTags()
   const out = new Map<string, LibraryItem>()

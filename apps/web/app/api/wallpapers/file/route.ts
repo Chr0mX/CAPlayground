@@ -2,6 +2,7 @@ import { NextResponse } from "next/server"
 import { authorizeDownload } from "@/lib/auth/downloads"
 import { fail, handle } from "@/lib/auth/guard"
 import { loadLibrary } from "@/lib/auth/library"
+import { attachment } from "@/lib/server/attachment"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -36,8 +37,11 @@ export const GET = handle({ auth: "user" }, async ({ req, auth }) => {
     if (v) out.set(h, v)
   }
   if (!out.has("accept-ranges")) out.set("Accept-Ranges", "bytes")
-  const base = decodeURIComponent(new URL(item.fileUrl).pathname.split("/").pop() || "wallpaper.tendies")
-  out.set("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(base)}`)
+  let base = new URL(item.fileUrl).pathname.split("/").pop() || "wallpaper.tendies"
+  try {
+    base = decodeURIComponent(base)
+  } catch {} // a "%" in the list's file name that is not an escape
+  out.set("Content-Disposition", attachment(base))
   out.set("Cache-Control", "private, no-store")
   out.set("X-Content-Type-Options", "nosniff")
   return new NextResponse(upstream.body, { status: upstream.status, headers: out })

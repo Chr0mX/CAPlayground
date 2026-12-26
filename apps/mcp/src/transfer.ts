@@ -6,7 +6,8 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import JSZip from "jszip"
-import { unpackCA, unpackDualCAZip, unpackTendies } from "@/lib/ca/ca-file"
+import { unpackCaArchive } from "@/lib/ca/ca-archive"
+import { unpackTendies } from "@/lib/ca/ca-file"
 import { ASSET_MANIFEST_XML, CA_FOLDERS, INDEX_XML, caKeysFor, type CaKey } from "@/lib/ca/project-format"
 import { serializeCAML } from "@/lib/ca/serialize/serializeCAML"
 import { fillPackage, PACKAGE_FILE } from "@/lib/ca/tendies-package"
@@ -178,17 +179,7 @@ export async function importWallpaper(file: string, wantedName?: string): Promis
     if (tendies.floating) docs.floating = { doc: tendies.floating, rootId: `${id}-Floating` }
     if (tendies.background) docs.background = { doc: tendies.background, rootId: `${id}-Background` }
   } else {
-    let dual: any = null
-    let single: any = null
-    if (/\.zip$/i.test(source)) {
-      try {
-        dual = await unpackDualCAZip(blob)
-      } catch {
-        single = await unpackCA(blob)
-      }
-    } else {
-      single = await unpackCA(blob)
-    }
+    const { dual, single }: any = await unpackCaArchive(blob)
     const project = (dual ?? single).project
     width = Math.round(project.width)
     height = Math.round(project.height)

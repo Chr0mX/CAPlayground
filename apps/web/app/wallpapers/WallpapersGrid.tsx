@@ -112,10 +112,12 @@ function LocalPreview({ src, label, format }: { src: string; label: string; form
   return <img loading="lazy" decoding="async" src={src} alt={label} onError={() => setFailed(true)} className="w-full h-full object-contain" />
 }
 
-/** A single .ca package, in the shape unpackTendies returns, so both formats are imported by the same code. */
+/** A .ca file, in the shape unpackTendies returns, so both formats are imported by the same code. */
 async function unpackCaFile(blob: Blob) {
-  const { unpackCA } = await import('@/lib/ca/ca-file')
-  const bundle = await unpackCA(blob)
+  const { unpackCaArchive } = await import('@/lib/ca/ca-archive')
+  const { dual, single } = await unpackCaArchive(blob)
+  if (dual) return { project: dual.project, floating: dual.floating, background: dual.background, wallpaper: undefined, keptPackage: undefined }
+  const bundle = single!
   const gyro = bundle.root.children?.some((c) => c.name === 'BACKGROUND' || c.name === 'FLOATING')
   return { project: bundle.project, floating: gyro ? undefined : bundle, background: undefined, wallpaper: gyro ? bundle : undefined, keptPackage: undefined }
 }
@@ -156,15 +158,20 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse | null }) {
   // Loaded separately from the community list, so that either one can fail without hiding the other.
   const [listing, setListing] = useState<LocalListing | null>(null)
   const [listingFailed, setListingFailed] = useState(false)
-  useEffect(() => {
+  // Asked again each time the tab is opened, so that a file added to the folder shows without reloading the page.
+  const loadListing = useCallback(() => {
     fetch('/api/wallpapers/local', { cache: 'no-store' })
       .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((l: LocalListing) => setListing(l))
+      .then((l: LocalListing) => {
+        setListing(l)
+        setListingFailed(false)
+      })
       .catch((err) => {
         console.error('Failed to load local wallpapers:', err)
         setListingFailed(true)
       })
   }, [])
+  useEffect(loadListing, [loadListing])
   const localWallpapers = useMemo<WallpaperItem[]>(
     () =>
       (listing?.items ?? []).map((w) => ({
@@ -207,7 +214,7 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse | null }) {
 
   const handleOpenInEditor = useCallback(async (item: WallpaperItem) => {
     try {
-      setImportingWallpaper(item.name)
+      setImportingWallpaper(String(item.id))
       if (!item.local) trackDownload(String(item.id), item.name)
 
       const response = await fetch(downloadRoute(item))
@@ -216,7 +223,11 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse | null }) {
       const blob = await response.blob()
 
       const { unpackTendies } = await import('@/lib/ca/ca-file')
-      const tendies = item.local?.format === "ca" ? await unpackCaFile(blob) : await unpackTendies(blob)
+      const tendies = item.local?.format === "ca" ? await unpackCaFile(blob) : await unpackTendies(blob).catch((error) => {
+        // A .ca package saved under the .tendies ending.
+        if (item.local && String(error?.message).startsWith("TENDIES_MISSING_CA_FILES")) return unpackCaFile(blob)
+        throw error
+      })
 
       const id = Date.now().toString()
       const name = await ensureUniqueProjectName(item.name || "Imported Wallpaper")
@@ -469,6 +480,7 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse | null }) {
       value={tab}
       onValueChange={(value) => {
         setTab(value as "community" | "local")
+        if (value === "local") loadListing()
         const params = new URLSearchParams(window.location.search)
         if (value === "local") params.set("tab", "local")
         else params.delete("tab")
@@ -496,7 +508,7 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse | null }) {
           <Input
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Search wallpapers by name, creator, or description..."
+            placeholder={tab === "local" ? "Search local wallpapers by name or file name..." : "Search wallpapers by name, creator, or description..."}
             className="flex-1"
           />
           <Select
@@ -540,6 +552,10 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse | null }) {
         <p className="text-center text-sm text-muted-foreground">Unpacked .ca folders are not shown. Zip the folder's contents into a .ca file.</p>
       )}
 
+      {tab === "local" && !!listing?.items.length && filtered.length === 0 && (
+        <p className="text-center text-sm text-muted-foreground">No local wallpapers match your search.</p>
+      )}
+
       <div className="grid gap-6 sm:gap-7 md:gap-8 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
         {filtered.map((item) => {
           const previewUrl = previewUrlOf(item)
@@ -569,7 +585,16 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse | null }) {
                   </AspectRatio>
                 </div>
 
-                <h3 className="font-medium line-clamp-1 mb-1">{item.name}</h3>
+                <h3 className="font-medium line-clamp-1 mb-1">
+                  {item.local ? (
+                    // The keyboard's way to the preview: the click reaches the card, which opens it.
+                    <button type="button" className="max-w-full truncate text-left rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      {item.name}
+                    </button>
+                  ) : (
+                    item.name
+                  )}
+                </h3>
                 <p className="text-xs text-muted-foreground line-clamp-2 mb-2">
                   {item.local
                     ? `.${item.local.format} · ${formatSize(item.local.size)} · ${new Date(item.date).toLocaleDateString()}`
@@ -602,11 +627,11 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse | null }) {
                       e.stopPropagation()
                       handleOpenInEditor(item)
                     }}
-                    disabled={!allowed || importingWallpaper === item.name}
+                    disabled={!allowed || importingWallpaper === String(item.id)}
                     className="w-full"
                   >
                     <Edit className="h-4 w-4 mr-2" />
-                    {importingWallpaper === item.name ? 'Opening...' : 'Open in Editor'}
+                    {importingWallpaper === String(item.id) ? 'Opening...' : 'Open in Editor'}
                   </Button>
                   <Button
                     variant="outline"
@@ -723,11 +748,11 @@ export function WallpapersGrid({ data }: { data: WallpapersResponse | null }) {
                         setExpandedWallpaper(null)
                         handleOpenInEditor(expandedWallpaper)
                       }}
-                      disabled={!allowed || importingWallpaper === expandedWallpaper.name}
+                      disabled={!allowed || importingWallpaper === String(expandedWallpaper.id)}
                       className="w-full"
                     >
                       <Edit className="h-4 w-4 mr-2" />
-                      {importingWallpaper === expandedWallpaper.name ? 'Opening...' : 'Open in Editor'}
+                      {importingWallpaper === String(expandedWallpaper.id) ? 'Opening...' : 'Open in Editor'}
                     </Button>
                     <Button
                       variant="outline"

@@ -217,6 +217,13 @@ test("exports, leaving unused assets out, and imports the .tendies again", async
   assert.deepEqual(await names(imported.id), await names(id))
   const zipImport = (await call("import_wallpaper", { file: ca.file })).imported
   assert.deepEqual(await names(zipImport.id), await names(id))
+
+  // The same two packages under the name people give such a file: both are still read.
+  await mkdir(path.join(data, "imports"), { recursive: true })
+  await writeFile(path.join(data, "imports", "both.ca"), await readFile(ca.file))
+  const caImport = (await call("import_wallpaper", { file: "both.ca" })).imported
+  assert.deepEqual(await names(caImport.id), await names(id))
+  assert.equal((await read(caImport.id, "background")).layers.length, 8)
 })
 
 test("gyro project: containers, tilt effects, state values", async () => {

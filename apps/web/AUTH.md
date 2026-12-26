@@ -105,7 +105,8 @@ each file is capped by `PROJECT_MAX_FILE_MB` (default 256). Projects are not sep
 (`IMPORTS_DIR` moves it). A `.ca` file must be a zip archive; unpacked `.ca` folders, dotfiles and files that are not a
 complete wallpaper archive are skipped, the latter with a warning in the server terminal. The thumbnail is an image of the
 same name beside the file (`sunset.tendies` + `sunset.png`; also `.jpg`, `.jpeg`, `.webp`, `.gif`; up to 8 MB), else the best picture
-inside the archive, else a placeholder. Links that lead out of the folder are refused. Downloading and opening follow the
+inside the archive, else a placeholder. A picture from inside the archive is shown as a copy of at most 640 pixels, never the
+file itself. Links that lead out of the folder are refused. Downloading and opening follow the
 group rules above: every file carries the tag `source:local`, plus any tag an admin gives it on the Groups page. Its id is
 derived from the file name, so renaming a file drops those extra tags.
 

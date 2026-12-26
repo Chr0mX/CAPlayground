@@ -1,6 +1,7 @@
 import { authorizeDownload } from "@/lib/auth/downloads"
 import { fail, handle } from "@/lib/auth/guard"
 import { localLibraryItems } from "@/lib/auth/library"
+import { attachment } from "@/lib/server/attachment"
 import { LIBRARY_EXT, openLibraryFile, safeFileName } from "@/lib/server/import-store"
 import { localId } from "@/lib/server/local-wallpapers"
 
@@ -18,7 +19,7 @@ export const GET = handle({ auth: "user" }, async ({ req, auth }) => {
     headers: {
       "Content-Type": "application/octet-stream",
       "Content-Length": String(f.size),
-      "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name)}`,
+      "Content-Disposition": attachment(name),
       "X-Content-Type-Options": "nosniff",
       "Cache-Control": "private, no-store",
     },

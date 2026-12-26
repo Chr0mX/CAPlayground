@@ -15,6 +15,10 @@ const SIDECAR_EXT = /\.(png|jpe?g|webp|gif)$/i
 const SIDECAR_ORDER = ["png", "jpg", "jpeg", "webp", "gif"]
 const MAX_THUMBNAIL_BYTES = 8 * 1024 * 1024
 const MAX_CACHED_THUMBNAIL_BYTES = 48 * 1024 * 1024
+/** Longest side of a picture taken from inside a wallpaper: enough for a card on a 3x phone screen. */
+const PREVIEW_PIXELS = 640
+/** Raise when thumbnails are made differently, so that browsers, which keep them for a year, ask again. */
+const THUMBNAIL_FORMAT = 2
 
 export interface LocalWallpaper {
   id: string
@@ -39,8 +43,15 @@ interface Inspection {
   images: ZipEntry[]
 }
 
+interface Picture {
+  bytes: Buffer
+  type: string
+  /** The wallpaper's own art, unchanged: only those who may download the wallpaper may have it. */
+  original: boolean
+}
+
 // Route bundles each get their own copy of a module, so the caches live on globalThis.
-const gm = globalThis as unknown as { __capLocal?: { inspected: Map<string, Inspection>; thumbnails: Map<string, { bytes: Buffer; type: string }>; refused: Set<string> } }
+const gm = globalThis as unknown as { __capLocal?: { inspected: Map<string, Inspection>; thumbnails: Map<string, Picture>; refused: Set<string> } }
 const cache = (gm.__capLocal ??= { inspected: new Map(), thumbnails: new Map(), refused: new Set() })
 
 const digest = (text: string, length: number) => createHash("sha256").update(text).digest("hex").slice(0, length)
@@ -87,8 +98,11 @@ async function inspect(real: string, size: number, format: "tendies" | "ca"): Pr
   }
 }
 
+/** The names of the folder by their lower-case form, to find a picture beside a wallpaper whatever its case. */
+const byLowerCase = (names: string[]) => new Map(names.map((name) => [name.toLowerCase(), name]))
+
 /** One file of the folder as a wallpaper, or null (with a warning) if it cannot be used. */
-async function examine(dir: string, fileName: string, names: string[]): Promise<Found | null> {
+async function examine(dir: string, fileName: string, names: Map<string, string>, seen?: Set<string>): Promise<Found | null> {
   const file = await fileInside(dir, fileName, LIBRARY_EXT)
   if (!file) {
     if (!cache.refused.has(fileName)) console.warn(`[local] skipped "${fileName}": not a file inside the folder`)
@@ -97,6 +111,7 @@ async function examine(dir: string, fileName: string, names: string[]): Promise<
   }
   const format = fileName.toLowerCase().endsWith(".ca") ? "ca" : "tendies"
   const key = `${file.real}|${file.mtimeMs}|${file.size}`
+  seen?.add(key)
   let inspection = cache.inspected.get(key)
   if (!inspection) {
     try {
@@ -113,7 +128,7 @@ async function examine(dir: string, fileName: string, names: string[]): Promise<
   const stem = fileName.replace(LIBRARY_EXT, "").toLowerCase()
   let sidecar: Found["sidecar"] = null
   for (const ext of SIDECAR_ORDER) {
-    const match = names.find((n) => n.toLowerCase() === `${stem}.${ext}`)
+    const match = names.get(`${stem}.${ext}`)
     const found = match ? await fileInside(dir, match, SIDECAR_EXT) : null
     if (match && found && found.size <= MAX_THUMBNAIL_BYTES) {
       sidecar = { name: match, mtimeMs: found.mtimeMs, size: found.size }
@@ -130,7 +145,7 @@ async function examine(dir: string, fileName: string, names: string[]): Promise<
     real: file.real,
     sidecar,
     images: inspection.images,
-    thumbnailVersion: sidecar || inspection.images.length ? digest(`${key}|${sidecar ? `${sidecar.name}|${sidecar.mtimeMs}|${sidecar.size}` : ""}`, 16) : null,
+    thumbnailVersion: sidecar || inspection.images.length ? digest(`${THUMBNAIL_FORMAT}|${key}|${sidecar ? `${sidecar.name}|${sidecar.mtimeMs}|${sidecar.size}` : ""}`, 16) : null,
   }
 }
 
@@ -145,7 +160,8 @@ export async function listLocalWallpapers(): Promise<{ dir: string | null; items
   const dir = importsDir()
   if (!dir) return { dir, items: [], unpackedFolders: 0 }
   const entries = await readNames(dir)
-  const names = entries.map((e) => e.name)
+  const names = byLowerCase(entries.map((e) => e.name))
+  const seen = new Set<string>()
   const items: LocalWallpaper[] = []
   let unpackedFolders = 0
   for (const entry of entries) {
@@ -154,11 +170,13 @@ export async function listLocalWallpapers(): Promise<{ dir: string | null; items
       unpackedFolders++
       continue
     }
-    const found = await examine(dir, entry.name, names)
+    const found = await examine(dir, entry.name, names, seen)
     if (!found) continue
     const { real: _real, sidecar: _sidecar, images: _images, ...wallpaper } = found
     items.push(wallpaper)
   }
+  // Files that are gone or have changed since: what was learnt about them is of no more use.
+  for (const key of cache.inspected.keys()) if (!seen.has(key)) cache.inspected.delete(key)
   return { dir, items: items.sort((a, b) => a.name.localeCompare(b.name)), unpackedFolders }
 }
 
@@ -167,29 +185,48 @@ export async function findLocalWallpaper(id: string): Promise<Found | null> {
   if (!dir) return null
   const names = (await readNames(dir)).map((e) => e.name)
   const fileName = names.find((n) => !hidden(n) && LIBRARY_EXT.test(n) && localId(n) === id)
-  return fileName ? examine(dir, fileName, names) : null
+  return fileName ? examine(dir, fileName, byLowerCase(names)) : null
 }
 
-/** The sidecar picture if there is a usable one, else a picture from inside the archive. */
-export async function readLocalThumbnail(id: string): Promise<{ bytes: Buffer; type: string; version: string; mtimeMs: number } | null> {
+/**
+ * A small copy of a picture, or null when it cannot be redrawn (sharp is a native module, and the picture may be
+ * damaged).
+ */
+async function shrunk(bytes: Buffer): Promise<Buffer | null> {
+  try {
+    const sharp = (await import("sharp")).default
+    return await sharp(bytes)
+      .autoOrient()
+      .resize(PREVIEW_PIXELS, PREVIEW_PIXELS, { fit: "inside", withoutEnlargement: true })
+      .webp({ quality: 80 })
+      .toBuffer()
+  } catch (e) {
+    console.warn(`[local] cannot make a small preview: ${(e as Error).message}`)
+    return null
+  }
+}
+
+/** The sidecar picture if there is a usable one, else a small copy of a picture from inside the archive. */
+export async function readLocalThumbnail(id: string): Promise<(Picture & { version: string; mtimeMs: number; wallpaper: { id: string; name: string } }) | null> {
   const found = await findLocalWallpaper(id)
   if (!found?.thumbnailVersion) return null
   const version = found.thumbnailVersion
   const mtimeMs = found.sidecar?.mtimeMs ?? found.mtimeMs
+  const about = { version, mtimeMs, wallpaper: { id: found.id, name: found.name } }
   const cached = cache.thumbnails.get(version)
   if (cached) {
     cache.thumbnails.delete(version) // re-inserted below: the Map's order is the eviction order
     cache.thumbnails.set(version, cached)
-    return { ...cached, version, mtimeMs }
+    return { ...cached, ...about }
   }
 
-  let picture: { bytes: Buffer; type: string } | null = null
+  let picture: Picture | null = null
   if (found.sidecar) {
     const file = await fileInside(importsDir()!, found.sidecar.name, SIDECAR_EXT)
     if (file && file.size <= MAX_THUMBNAIL_BYTES) {
       const bytes = await readFile(file.real)
       const type = imageType(bytes)
-      if (type) picture = { bytes, type }
+      if (type) picture = { bytes, type, original: false }
       else console.warn(`[local] "${path.basename(file.real)}" is not a picture; ignored`)
     }
   }
@@ -201,7 +238,8 @@ export async function readLocalThumbnail(id: string): Promise<{ bytes: Buffer; t
           const bytes = await readZipEntry(file, entry, MAX_THUMBNAIL_BYTES)
           const type = imageType(bytes)
           if (type) {
-            picture = { bytes, type }
+            const small = await shrunk(bytes)
+            picture = small ? { bytes: small, type: "image/webp", original: false } : { bytes, type, original: true }
             break
           }
         } catch (e) {
@@ -221,5 +259,5 @@ export async function readLocalThumbnail(id: string): Promise<{ bytes: Buffer; t
     cache.thumbnails.delete(key)
     total -= value.bytes.length
   }
-  return { ...picture, version, mtimeMs }
+  return { ...picture, ...about }
 }
