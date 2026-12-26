@@ -27,11 +27,14 @@ interface Row {
   detail: string | null
 }
 
+const NO_FILTERS = { event: "all", username: "", ip: "", from: "", to: "" }
+
 const utc = (iso: string) => new Date(iso).toISOString().replace("T", " ").slice(0, 19) + " UTC"
 const bad = (e: string) => e.endsWith("_failure") || e === "download_denied"
 
 export default function AuthLogPage() {
-  const [f, setF] = useState({ event: "all", username: "", ip: "", from: "", to: "" })
+  const [f, setF] = useState(NO_FILTERS) // what is in the form
+  const [applied, setApplied] = useState(NO_FILTERS) // what the table shows, and Previous / Next page through
   const [page, setPage] = useState(1)
   const [rows, setRows] = useState<Row[]>([])
   const [total, setTotal] = useState(0)
@@ -40,7 +43,8 @@ export default function AuthLogPage() {
   const [loading, setLoading] = useState(false)
 
   const load = useCallback(
-    async (p: number, filters = f) => {
+    async (p: number, filters: typeof NO_FILTERS) => {
+      setApplied(filters)
       setLoading(true)
       setError("")
       const q = new URLSearchParams({ page: String(p), pageSize: String(pageSize) })
@@ -60,13 +64,12 @@ export default function AuthLogPage() {
         setLoading(false)
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [pageSize],
   )
 
   useEffect(() => {
     document.title = "CAPlayground - Auth Log"
-    void load(1)
+    void load(1, NO_FILTERS)
   }, [load])
 
   const pages = Math.max(1, Math.ceil(total / pageSize))
@@ -79,7 +82,7 @@ export default function AuthLogPage() {
             className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6 items-end"
             onSubmit={(e) => {
               e.preventDefault()
-              void load(1)
+              void load(1, f)
             }}
           >
             <div className="space-y-1.5">
@@ -116,9 +119,8 @@ export default function AuthLogPage() {
                 type="button"
                 variant="outline"
                 onClick={() => {
-                  const cleared = { event: "all", username: "", ip: "", from: "", to: "" }
-                  setF(cleared)
-                  void load(1, cleared)
+                  setF(NO_FILTERS)
+                  void load(1, NO_FILTERS)
                 }}
               >
                 Reset
@@ -172,9 +174,9 @@ export default function AuthLogPage() {
       <div className="mt-4 flex items-center justify-between text-sm text-muted-foreground">
         <span>{total.toLocaleString()} events</span>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" disabled={page <= 1 || loading} onClick={() => load(page - 1)}>Previous</Button>
+          <Button variant="outline" size="sm" disabled={page <= 1 || loading} onClick={() => load(page - 1, applied)}>Previous</Button>
           <span>Page {page} of {pages}</span>
-          <Button variant="outline" size="sm" disabled={page >= pages || loading} onClick={() => load(page + 1)}>Next</Button>
+          <Button variant="outline" size="sm" disabled={page >= pages || loading} onClick={() => load(page + 1, applied)}>Next</Button>
         </div>
       </div>
     </PageShell>

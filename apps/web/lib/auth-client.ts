@@ -22,7 +22,8 @@ let csrfToken: string | null | undefined
 async function ensureCsrf() {
   if (csrfToken !== undefined) return
   const res = await fetch("/api/auth/me", { cache: "no-store" })
-  csrfToken = res.ok ? ((await res.json()) as Me).csrfToken : null
+  // A failed look-up is asked again next time: remembering "no token" would get every later change refused.
+  if (res.ok) csrfToken = ((await res.json()) as Me).csrfToken
 }
 
 /** Headers for hand-rolled unsafe fetches (binary bodies) that cannot go through api(). */

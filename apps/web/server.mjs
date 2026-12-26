@@ -59,7 +59,11 @@ function stamp(req) {
   req.headers["x-cap-peer"] = [SECRET, peer, sawForwarding ? "1" : "0", tls].join("|")
 }
 
-const app = next({ dev, hostname, port })
+// Next writes every loopback address in a request's URL as "localhost", but compares a rewrite against the name given
+// here. When the two differ, the sign-in screen's rewrite of "/" looks like another site, which Next tries to proxy to
+// and fails: with HOST=127.0.0.1, every signed-out visitor got an error page.
+const appHostname = /^(127(\.\d{1,3}){3}|::1|\[::1\])$/.test(hostname) ? "localhost" : hostname
+const app = next({ dev, hostname: appHostname, port })
 const handle = app.getRequestHandler()
 await app.prepare()
 

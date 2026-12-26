@@ -452,7 +452,9 @@ export function EditorProvider({
     }
     const seq = seqRef.current;
     setSavingStatus('saving');
-    const p = writeToIndexedDB(snap)
+    // One save after another: over the network a later one could otherwise finish first and be overwritten by an older.
+    const p = (lastSavePromiseRef.current ?? Promise.resolve())
+      .then(() => writeToIndexedDB(snap))
       .then(() => {
         retryCountRef.current = 0;
         if (retryTimerRef.current) { window.clearTimeout(retryTimerRef.current); retryTimerRef.current = null; }
