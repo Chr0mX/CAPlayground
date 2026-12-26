@@ -1,6 +1,7 @@
 #!/usr/bin/env sh
 # Start CAPlayground from a git checkout on a Linux (or macOS) machine, the same way Start-CAPlayground.bat does on Windows:
-# installs dependencies when package-lock.json changed, rebuilds when the code changed, then serves on 0.0.0.0:3000.
+# installs dependencies when package-lock.json changed, rebuilds when the code changed, then serves over HTTPS on
+# 0.0.0.0:3443 (port 3000 redirects there).
 # Settings come from caplayground.env / caplayground.local.env in this folder (see README). Stop with Ctrl+C or SIGTERM.
 #
 #   ./start-caplayground.sh
@@ -27,9 +28,7 @@ if [ "$node_major" -lt 18 ]; then
   exit 1
 fi
 
-# A server has no desktop: never try to open a browser. (The launcher itself also checks for 22.5+ when local accounts are used.)
-CAP_NO_BROWSER=1
-export CAP_NO_BROWSER
+# The launcher itself also checks for 22.5+ when local accounts are used.
 
 # exec: signals (Ctrl+C, systemd stop) reach the launcher directly, and it stops the server cleanly.
 exec node scripts/windows/run-from-source.js "$@"

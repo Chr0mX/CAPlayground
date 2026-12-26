@@ -1,8 +1,8 @@
 'use strict';
 // Run CAPlayground from a git checkout (e.g. after Pull in GitHub Desktop) without GitHub Actions.
 // Installs dependencies only when package-lock.json changed, rebuilds only when the commit changed,
-// then serves via server.mjs on 0.0.0.0:3000 (plain HTTP, LAN reachable) and HTTPS on 3443 with a certificate made on
-// first start (for phones; see apps/web/server-tls.mjs). Closing the window stops everything.
+// then serves via server.mjs over HTTPS on 0.0.0.0:3443 with a certificate made on first start (see
+// apps/web/server-tls.mjs); port 3000 only redirects there. No browser is opened. Closing the window stops everything.
 // Auth settings (Supabase keys, TRUST_PROXY, ...) come from apps/web/.env.local; see apps/web/AUTH.md.
 const { spawn, spawnSync, execFileSync } = require('child_process');
 const crypto = require('crypto');
@@ -28,6 +28,7 @@ const cfg = require('./../load-config.cjs').loadConfig();
 }
 const web = path.join(repo, 'apps', 'web');
 const PORT = Number(process.env.PORT || 3000);
+const HTTPS_PORT = Number(process.env.HTTPS_PORT) || 3443; // the same fallback as server.mjs
 const isWin = process.platform === 'win32';
 
 function sh(cmd, args) {
@@ -108,7 +109,7 @@ if (dataRoot) {
 // 4. Free the port if an earlier run of this checkout is still holding it; never touch other programs.
 if (isWin) {
   try {
-    const ps = `Get-NetTCPConnection -State Listen -LocalPort ${PORT} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique | ` +
+    const ps = `Get-NetTCPConnection -State Listen -LocalPort ${PORT},${HTTPS_PORT} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique | ` +
       `ForEach-Object { $c = (Get-CimInstance Win32_Process -Filter "ProcessId=$_" -ErrorAction SilentlyContinue).CommandLine; "$_|$c" }`;
     const out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { encoding: 'utf8', windowsHide: true });
     for (const l of out.split(/\r?\n/).filter(Boolean)) {
@@ -118,7 +119,7 @@ if (isWin) {
         console.log(`Stopping an earlier CAPlayground server from this folder (PID ${pid}).`);
         try { execFileSync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' }); } catch {}
       } else {
-        console.error(`Port ${PORT} is used by another program (PID ${pid}). Close it or set PORT before starting.`);
+        console.error(`Port ${PORT} or ${HTTPS_PORT} is used by another program (PID ${pid}). Close it or set PORT / HTTPS_PORT before starting.`);
         process.exit(1);
       }
     }
@@ -130,14 +131,13 @@ if (isWin) {
 const child = spawn(process.execPath, [path.join(web, 'server.mjs')], { cwd: web, env, stdio: 'inherit' });
 
 const lan = Object.values(os.networkInterfaces()).flat().filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a.address);
-console.log(`\nCAPlayground on this PC:  http://127.0.0.1:${PORT}`);
-for (const ip of lan) console.log(`On your network:          http://${ip}:${PORT}`);
+console.log(`\nCAPlayground on this PC:  https://127.0.0.1:${HTTPS_PORT}`);
+for (const ip of lan) console.log(`On your network:          https://${ip}:${HTTPS_PORT}`);
 console.log(`Settings:                 ${cfgFile}  (private overrides: caplayground.local.env)`);
 console.log(`Accounts:                 ${(env.NEXT_PUBLIC_SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY && env.AUTH_STORAGE !== 'local') ? 'Supabase' : 'local database (' + env.AUTH_DB_PATH + ')'}`);
 console.log(`Data folder:              ${dataRoot ? dataRoot + '  (projects, imports, user imports)' : 'off (projects stay in each browser)'}`);
 console.log('Opened from this PC (127.0.0.1) you are the local admin without signing in; every other device must sign in.');
 console.log('First run on a new database: use "Get Started" to create the admin. Close this window or press Ctrl+C to stop.\n');
-if (isWin && !process.env.CAP_NO_BROWSER) spawn('cmd', ['/c', 'start', '', `http://127.0.0.1:${PORT}`], { stdio: 'ignore', detached: true }).unref();
 
 let stopping = false;
 function stop() {

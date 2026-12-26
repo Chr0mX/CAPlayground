@@ -34,7 +34,7 @@ It is based on the open-source [CAPlayground](https://github.com/CAPlayground/CA
 
 ### Windows: one click
 
-Double-click `Start-CAPlayground.bat`. It installs dependencies, builds when the code changed, starts the server on port 3000 and opens the browser.
+Double-click `Start-CAPlayground.bat`. It installs dependencies, builds when the code changed, and starts the server. It does not open a browser: go to `https://127.0.0.1:3443` (see HTTPS below).
 
 ### Linux server
 
@@ -42,7 +42,7 @@ Double-click `Start-CAPlayground.bat`. It installs dependencies, builds when the
 ./start-caplayground.sh
 ```
 
-The same one-step start as the Windows launcher, without opening a browser: it installs dependencies when `package-lock.json` changed, rebuilds when the code changed, and serves on `0.0.0.0:3000` (change `PORT` in `caplayground.env`). Stop it with Ctrl+C or `SIGTERM`.
+The same one-step start as the Windows launcher: it installs dependencies when `package-lock.json` changed, rebuilds when the code changed, and serves over HTTPS on `0.0.0.0:3443` (change `HTTPS_PORT` in `caplayground.env`). Stop it with Ctrl+C or `SIGTERM`.
 
 To keep it running after you log out, use the systemd unit in `scripts/linux/caplayground.service` (copy it to `/etc/systemd/system/`, set the user and paths, then `sudo systemctl enable --now caplayground`). Read the first-start admin password with `journalctl -u caplayground`. HTTPS is built in (below); to put it on a real domain name, use a reverse proxy, see [`apps/web/AUTH.md`](apps/web/AUTH.md).
 
@@ -54,16 +54,25 @@ npm ci
 npm run build && npm run start      # development: npm run dev
 ```
 
-Open http://localhost:3000. `npm run start` and `npm run dev` run `server.mjs`, which is needed for the localhost sign-in and for real client IPs in the Auth Log. `start:next` and `dev:next` run plain Next.js without it.
+Open https://localhost:3443. `npm run start` and `npm run dev` run `server.mjs`, which is needed for the localhost sign-in and for real client IPs in the Auth Log. `start:next` and `dev:next` run plain Next.js without it.
 
-### Phones and other computers (HTTPS)
+### HTTPS
 
-Over plain `http://192.168.…`, a browser holds back the private file system (OPFS) and `crypto.randomUUID`, so the editor warns and some imports fail. The server therefore also listens on HTTPS, port `3443`, with a self-signed certificate that it makes in `certs/` on first start, and again if the files are missing or damaged, the computer gets a new address or the certificate is within 30 days of running out. The terminal prints both links:
+The server is only served over HTTPS, port `3443`, with a self-signed certificate that it makes in `certs/` on first start, and again if the files are missing or damaged, the computer gets a new address or the certificate is within 30 days of running out. Port `3000` only redirects there (and hands out the certificate). If the certificate cannot be made or the port is taken, the server does not start.
 
 ```
+> HTTPS: https://127.0.0.1:3443
 > HTTPS: https://192.168.1.20:3443
 > To trust it on a phone or another computer, open http://192.168.1.20:3000/ca.crt there and install it
 ```
+
+A browser warns about the certificate until the device trusts it. On the server PC itself (Windows, for Chrome and Edge), run this in the CAPlayground folder, confirm the prompt and restart the browser:
+
+```
+certutil -user -addstore Root certs\ca.crt
+```
+
+Passkeys do not work on a page whose certificate is not trusted.
 
 On an iPhone or iPad:
 
@@ -79,12 +88,13 @@ Notes:
 - Projects kept in browser storage belong to the address they were made on. With server storage (the default) they are the same over both.
 - OPFS also needs iOS 26 or newer; older versions keep the warning over HTTPS too.
 - Passkeys need a domain name, so they do not work on an IP address.
-- If the page does not load from another device, allow port `3443` through the computer's firewall.
+- If the page does not load from another device, allow ports `3443` and `3000` (for the certificate) through the computer's firewall.
+- Behind a reverse proxy that handles TLS itself, set `TRUST_PROXY`: requests it forwards with `X-Forwarded-Proto: https` are served on port `3000`.
 
 ### First start
 
 - If no admin exists yet, the server creates one named `admin` with a random password and prints it **once** in the terminal window. Keep that window visible on the first run.
-- Opened on the PC that runs the server (`http://localhost:3000`), you are signed in as the local admin without a password. Every other device, and any request through a reverse proxy, has to log in. Opening the server by its network address on the same PC also asks for a login.
+- Opened on the PC that runs the server (`https://localhost:3443`), you are signed in as the local admin without a password. Every other device, and any request through a reverse proxy, has to log in. Opening the server by its network address on the same PC also asks for a login.
 - Admins create further accounts on the **Users** page; there is no public sign-up. To choose the first admin's login yourself, set `INITIAL_ADMIN_USER` and `INITIAL_ADMIN_PASSWORD` in `caplayground.local.env`, or set `AUTH_STARTUP_ADMIN=false` to create the owner on the Get Started screen instead.
 - Lost the admin password? On the server machine run `npm run reset-admin` in `apps/web` (or `node scripts/reset-admin.mjs [username]`). It prints a new password and signs that account out everywhere.
 
@@ -94,8 +104,8 @@ All settings live in `caplayground.env` in the repository root: safe defaults, c
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `PORT` | `3000` | Port to listen on |
-| `HTTPS_PORT` | `3443` | Port for HTTPS with the self-made certificate; `off` to stop it |
+| `HTTPS_PORT` | `3443` | Port the app is served on, over HTTPS |
+| `PORT` | `3000` | Plain http port: redirects to HTTPS (a TLS-ending reverse proxy connects here) |
 | `CAPLAYGROUND_DIR` | `projects-data` | Data folder (see below); `browser` keeps projects in each browser |
 | `IMPORTS_DIR` | `projects-data/imports` | Folder behind the gallery's Local tab |
 | `AUTH_STORAGE` | `auto` | `auto`, `local` (SQLite file) or `supabase` |

@@ -8,8 +8,9 @@
 // per-process secret that clients cannot know (AUTH_INTERNAL_SECRET). The same header sent by a
 // client is always overwritten.
 //
-// The same app is also served over HTTPS (port 3443; HTTPS_PORT changes it, HTTPS_PORT=off stops it) with a
-// certificate made on first start, for phones and other computers on the network: see server-tls.mjs.
+// The app is served over HTTPS only (port 3443; HTTPS_PORT changes it), with a certificate made on first start: see
+// server-tls.mjs. The plain HTTP port (PORT, 3000) redirects there, apart from the certificate itself, which another
+// device has to fetch before it can trust this server, and requests from a reverse proxy that ends TLS itself.
 import { createServer } from "node:http"
 import { createServer as createSecureServer } from "node:https"
 import { randomBytes } from "node:crypto"
@@ -62,67 +63,107 @@ const app = next({ dev, hostname, port })
 const handle = app.getRequestHandler()
 await app.prepare()
 
+function fail(message) {
+  console.error(`> Cannot start: ${message}`)
+  process.exit(1)
+}
+
+function httpsPort() {
+  let setting = (process.env.HTTPS_PORT || "3443").trim().toLowerCase()
+  if (setting === "off") {
+    console.warn("> HTTPS_PORT=off no longer works: the app is only served over HTTPS. Using 3443.")
+    setting = "3443"
+  }
+  const value = Number(setting)
+  if (!Number.isInteger(value) || value < 1 || value > 65535 || value === port) fail(`HTTPS_PORT must be a port other than ${port} (it is "${setting}")`)
+  return value
+}
+const securePort = httpsPort()
+
+// Without a certificate there is nothing to serve: falling back to plain HTTP is exactly what must not happen.
+const certificateDir = fileURLToPath(new URL("../../certs", import.meta.url))
+let tls, lanAddresses
+try {
+  const module = await import("./server-tls.mjs")
+  lanAddresses = module.lanAddresses
+  tls = await module.ensureCertificate(certificateDir)
+} catch (error) {
+  fail(`the HTTPS certificate could not be made (${error.message})`)
+}
+
 // Dev HMR websocket and any other upgrade requests.
 const upgrade = app.getUpgradeHandler?.()
-// The certificate a phone installs, once there is one. It is public, and it is served before Next and the sign-in:
-// over plain HTTP too, so fetching it needs no warning to be clicked away.
-let rootCertificate = null
 
-function wire(server) {
-  server.on("request", (req, res) => {
-    if (rootCertificate && req.url === "/ca.crt") {
-      res.writeHead(200, {
-        "Content-Type": "application/x-x509-ca-cert",
-        "Content-Disposition": 'attachment; filename="caplayground-ca.crt"',
-        "Cache-Control": "no-store",
-      })
-      res.end(rootCertificate)
-      return
-    }
-    stamp(req)
-    handle(req, res)
+/** The certificate a phone installs. It is public, and is served before Next and the sign-in. */
+function sendCertificate(res) {
+  res.writeHead(200, {
+    "Content-Type": "application/x-x509-ca-cert",
+    "Content-Disposition": 'attachment; filename="caplayground-ca.crt"',
+    "Cache-Control": "no-store",
   })
-  if (upgrade) {
-    server.on("upgrade", (req, socket, head) => {
-      stamp(req)
-      upgrade(req, socket, head)
-    })
-  }
-  return server
+  res.end(tls.ca)
 }
 
-/** HTTPS beside HTTP. Anything wrong here leaves HTTP running and says why. */
-async function listenSecure() {
-  const setting = (process.env.HTTPS_PORT || "3443").trim().toLowerCase()
-  if (setting === "off") return
-  const securePort = Number(setting)
-  if (!Number.isInteger(securePort) || securePort < 1 || securePort > 65535 || securePort === port) {
-    console.warn(`> HTTPS is off: HTTPS_PORT must be a port other than ${port}, or "off" (it is "${setting}")`)
+/**
+ * A plain HTTP request that reached a TLS-ending reverse proxy over HTTPS. A browser cannot add this header itself, so
+ * the only one who can fake it is a client choosing to send its own traffic unencrypted.
+ */
+function behindTlsProxy(req) {
+  const trust = (process.env.TRUST_PROXY || "").trim()
+  if (!trust || /^(0|false|no|off)$/i.test(trust)) return false
+  return String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase() === "https"
+}
+
+/** The same address on the HTTPS port. 307 is not remembered by browsers, so a changed port takes effect. */
+function redirectToHttps(req, res) {
+  let host
+  try {
+    host = new URL(`http://${req.headers.host}`).hostname
+  } catch {
+    res.writeHead(400).end()
     return
   }
-  try {
-    const { ensureCertificate, lanAddresses } = await import("./server-tls.mjs")
-    const dir = fileURLToPath(new URL("../../certs", import.meta.url))
-    const tls = await ensureCertificate(dir)
-    const secure = wire(createSecureServer({ key: tls.key, cert: tls.cert }))
-    secure.on("error", (error) => console.warn(`> HTTPS is off: cannot listen on port ${securePort} (${error.code || error.message})`))
-    secure.listen(securePort, hostname, () => {
-      rootCertificate = tls.ca
-      if (tls.made) console.log(`> HTTPS: made a new certificate in ${dir} (${tls.made})`)
-      const addresses = lanAddresses().main
-      for (const ip of addresses.length ? addresses : ["127.0.0.1"]) console.log(`> HTTPS: https://${ip}:${securePort}`)
-      if (addresses.length) {
-        console.log(`> To trust it on a phone or another computer, open http://${addresses[0]}:${port}/ca.crt there and install it`)
-        console.log(`  iPhone: Allow, then Settings > Profile Downloaded > Install, then Settings > General > About >`)
-        console.log(`  Certificate Trust Settings and switch it on. Fingerprint (SHA-256): ${tls.fingerprint}`)
-      }
-    })
-  } catch (error) {
-    console.warn(`> HTTPS is off: ${error.message}`)
-  }
+  const path = req.url.startsWith("/") ? req.url : "/"
+  res.writeHead(307, { Location: `https://${host}:${securePort}${path}`, "Cache-Control": "no-store" }).end()
 }
 
-wire(createServer()).listen(port, hostname, () => {
-  console.log(`> CAPlayground ready on http://${hostname}:${port} (${dev ? "development" : "production"})`)
-  void listenSecure()
+function serve(req, res) {
+  stamp(req)
+  handle(req, res)
+}
+
+const secure = createSecureServer({ key: tls.key, cert: tls.cert }, (req, res) => (req.url === "/ca.crt" ? sendCertificate(res) : serve(req, res)))
+const plain = createServer((req, res) => {
+  if (req.url === "/ca.crt") sendCertificate(res)
+  else if (behindTlsProxy(req)) serve(req, res)
+  else redirectToHttps(req, res)
+})
+if (upgrade) {
+  secure.on("upgrade", (req, socket, head) => {
+    stamp(req)
+    upgrade(req, socket, head)
+  })
+  plain.on("upgrade", (req, socket, head) => {
+    if (!behindTlsProxy(req)) return socket.destroy()
+    stamp(req)
+    upgrade(req, socket, head)
+  })
+}
+
+secure.on("error", (error) => fail(`cannot listen on HTTPS port ${securePort} (${error.code || error.message})`))
+plain.on("error", (error) => fail(`cannot listen on port ${port} (${error.code || error.message})`))
+
+secure.listen(securePort, hostname, () => {
+  plain.listen(port, hostname, () => {
+    if (tls.made) console.log(`> HTTPS: made a new certificate in ${certificateDir} (${tls.made})`)
+    console.log(`> CAPlayground ready (${dev ? "development" : "production"}), HTTPS only; http port ${port} redirects`)
+    console.log(`> HTTPS: https://127.0.0.1:${securePort}`)
+    const addresses = lanAddresses().main
+    for (const ip of addresses) console.log(`> HTTPS: https://${ip}:${securePort}`)
+    if (addresses.length) {
+      console.log(`> To trust it on a phone or another computer, open http://${addresses[0]}:${port}/ca.crt there and install it`)
+      console.log(`  iPhone: Allow, then Settings > Profile Downloaded > Install, then Settings > General > About >`)
+      console.log(`  Certificate Trust Settings and switch it on. Fingerprint (SHA-256): ${tls.fingerprint}`)
+    }
+  })
 })

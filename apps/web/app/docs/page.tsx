@@ -140,7 +140,7 @@ export default function DocsPage() {
               Restart the server after editing.
             </p>
             <ul>
-              <li><code>CAPLAYGROUND_DIR</code>: the data folder. <code>PORT</code>: the port (default 3000).</li>
+              <li><code>CAPLAYGROUND_DIR</code>: the data folder. <code>HTTPS_PORT</code>: the port the app is served on, over HTTPS (default 3443). <code>PORT</code>: the plain http port that redirects there (default 3000).</li>
               <li><code>AUTH_STARTUP_ADMIN</code>, <code>INITIAL_ADMIN_USER</code>, <code>INITIAL_ADMIN_PASSWORD</code>: how the first admin is created.</li>
               <li><code>AUTH_BYPASS_LOCALHOST</code>: whether the server PC is signed in automatically.</li>
               <li><code>AUTH_STORAGE</code>: <code>auto</code>, <code>local</code> or <code>supabase</code>.</li>

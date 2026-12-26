@@ -19,7 +19,7 @@ Real environment variables win over the file. Changing a `NEXT_PUBLIC_*` value m
    socket peer (Next fills `X-Forwarded-*` itself, so the bypass cannot be decided from headers alone).
    `start:next` / `dev:next` skip it: no localhost bypass and client IPs log as `unknown` unless `TRUST_PROXY` applies.
 3b. Linux/macOS: `./start-caplayground.sh` (repo root; systemd unit in `scripts/linux/`). Windows: double-click `Start-CAPlayground.bat` (repo root). It runs `scripts/windows/run-from-source.js`: `npm ci` when
-   `package-lock.json` changed, a rebuild when the commit changed, then `server.mjs` on `0.0.0.0:3000`. Put any
+   `package-lock.json` changed, a rebuild when the commit changed, then `server.mjs`: HTTPS on `0.0.0.0:3443`, with port 3000 redirecting there. Put any
    settings in `caplayground.env` first. Opened from that PC you are the local admin; other devices must sign in.
 4. On start, if no admin exists the server creates one named `admin` with a random password and prints it once in the terminal
    (it is stored only as a hash). Use `INITIAL_ADMIN_USER` / `INITIAL_ADMIN_PASSWORD` to choose your own instead, or
@@ -42,7 +42,7 @@ wallpaper again within 30 minutes counts once).
 ## Design notes
 - Passwords: scrypt N=2^17 r=8 p=1 (~128 MiB, ~0.3 s). Passkeys: `@simplewebauthn/server` v14, discoverable, user verification required.
 - Sessions: random 256-bit token in an `HttpOnly; SameSite=Lax` cookie (`Secure` over HTTPS / trusted `X-Forwarded-Proto: https`);
-  the built-in HTTPS port names it `__Secure-caplayground_session`, so that http on the same address can still sign in;
+  the built-in HTTPS port names it `__Secure-caplayground_session`;
   only its SHA-256 is stored. Disable, delete, password reset and demotion revoke sessions immediately.
 - CSRF: unsafe methods must be same-origin (Origin / Sec-Fetch-Site / Referer, checked in `middleware.ts` and again in
   `handle()`; the two file upload routes skip the middleware, so that large files arrive whole) and, on
@@ -75,12 +75,13 @@ location / {
 ```
 With it: `TRUST_PROXY=127.0.0.1,::1`, `AUTH_ORIGIN=https://your.domain`, `AUTH_RP_ID=your.domain`.
 Because the proxy adds forwarding headers, requests through it never get the localhost bypass.
+Port 3000 serves a request only when it carries `X-Forwarded-Proto: https` and `TRUST_PROXY` is set; anything else is redirected to the HTTPS port.
 
 ## How to test
-1. Bypass vs proxy: `curl -i localhost:3000/api/auth/me` returns the local admin; `curl -i -H 'X-Forwarded-For: 1.2.3.4' localhost:3000/api/auth/me` returns 401.
+1. Bypass vs proxy: `curl -ki https://localhost:3443/api/auth/me` returns the local admin; `curl -ki -H 'X-Forwarded-For: 1.2.3.4' https://localhost:3443/api/auth/me` returns 401; `curl -i localhost:3000/` returns 307 to the HTTPS port.
 2. First run: `/?preview_auth=1` shows Get Started; create the admin; check `/admin/auth-log` for `user_created` + `login_success`.
 3. Password and passkey: sign out (menu), sign in; add passkeys on `/security`, sign in with "Sign in with Passkey".
-4. Seeking: `curl -s -o /dev/null -D- -H 'Range: bytes=0-99' -b 'caplayground_session=...' localhost:3000/api/wallpapers/file?id=<id>` returns 206 with Content-Range.
+4. Seeking: `curl -ks -o /dev/null -D- -H 'Range: bytes=0-99' -b '__Secure-caplayground_session=...' 'https://localhost:3443/api/wallpapers/file?id=<id>'` returns 206 with Content-Range.
 5. Real IPs: sign in through the proxy and confirm your public IP in the Auth Log.
 6. Users page: create a user, Groups page: create a group with tag `source:website`, add the user.
 7. Restricted download: as a user whose groups lack the tag, `GET /api/wallpapers/file?id=<id>` returns 403 and a `download_denied` row appears.

@@ -136,7 +136,7 @@ export default function SecurityPage() {
         <Card className="border-border/80 shadow-none max-w-2xl">
           <CardContent className="pt-6 text-sm text-muted-foreground">
             <p>This is the local administrator session. On the PC that runs the server you are signed in automatically, so there is no password, no passkey and no sign-out here.</p>
-            <p className="mt-2">To use a named account on this PC, open <code>http://localhost:3000/?preview_auth=1</code> and log in. To turn the automatic sign-in off, set <code>AUTH_BYPASS_LOCALHOST=false</code> in <code>caplayground.env</code>. Opening the server by its network address (for example <code>http://192.168.x.x:3000</code>) always asks for a login.</p>
+            <p className="mt-2">To use a named account on this PC, open <code>https://localhost:3443/?preview_auth=1</code> and log in. To turn the automatic sign-in off, set <code>AUTH_BYPASS_LOCALHOST=false</code> in <code>caplayground.env</code>. Opening the server by its network address (for example <code>https://192.168.x.x:3443</code>) always asks for a login.</p>
           </CardContent>
         </Card>
       )}
