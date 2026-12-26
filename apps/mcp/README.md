@@ -62,7 +62,7 @@ The server reads the same settings as the web app (`caplayground.local.env`, the
 - **No preview.** The assistant cannot see the rendered wallpaper; check it in the editor or on the phone.
 - **Access.** There is no sign-in: whoever can start the server can read and change every project, because it can read and write the folder. It accepts no network connections.
 - **Files it reads.** Images are accepted only if their content is PNG or JPEG. `import_wallpaper` opens any `.tendies`, `.ca` or `.zip` path you give it.
-- **Undo.** Every `main.caml` is copied to `projects-data/mcp-backups/<id>/` before it is replaced (the last 30 per project). Deleted projects go to `projects-data/trash/`. To restore, stop using the project and copy the file or folder back.
+- **Undo.** Every `main.caml` is copied to `projects-data/mcp-backups/<id>/` before it is replaced (the last 30 per project). Deleted projects go to `projects-data/.trash/` (older versions used `trash/`, which the web server now leaves alone). To restore, stop using the project and copy the file or folder back.
 - **Exports** are written to `projects-data/exports/`.
 - **Not possible here:** creating video layers (the editor extracts the frames in the browser), GIF or SVG images, and licence files in exports.
 - **Kept by the file format:** background and border only on basic and image layers. To give text a background, put it inside a basic layer.

@@ -281,6 +281,8 @@ test("rename, backups, delete to trash, unknown ids", async () => {
   assert.ok((await readdir(path.join(data, "mcp-backups", id))).length > 0)
   const { moved_to } = await call("delete_project", { project_id: id })
   assert.ok(existsSync(path.join(moved_to, "meta.json")))
+  // A dot folder: the web server's scan for older projects must never pick it up.
+  assert.equal(path.dirname(moved_to), path.join(data, ".trash"))
   await fails("get_project", { project_id: id }, /No project with id/)
   await fails("get_project", { project_id: "../.." }, /Invalid project id/)
 })

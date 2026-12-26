@@ -14,6 +14,7 @@ import {
   putFile,
   readMeta,
   storeRoot,
+  TRASH_DIR,
   validProjectId,
   writeProject,
   type ProjectMeta,
@@ -99,7 +100,7 @@ export async function removeProject(id: string): Promise<void> {
 export async function trashProject(id: string): Promise<string> {
   const meta = await getMeta(id)
   const { projects, data } = roots()
-  const dest = path.join(data, "trash", `${meta.id}-${stamp()}`)
+  const dest = path.join(data, TRASH_DIR, `${meta.id}-${stamp()}`)
   await mkdir(path.dirname(dest), { recursive: true })
   await rename(path.join(projects, meta.id), dest)
   return dest

@@ -28,6 +28,12 @@ export const TEXT_EXT = /\.(caml|xml|plist|json|txt|md|svg)$/i
 const ID_RE = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/
 const USER_RE = /^[A-Za-z0-9_-]{1,64}$/
 const MAX_SEGMENT = 200
+/** Where deleted projects go (see apps/mcp). The dot keeps it out of every scan for projects. */
+export const TRASH_DIR = ".trash"
+// Folders of the data folder that hold things with a meta.json which are not projects: never moved into projects/.
+// "trash" is where deleted projects went before TRASH_DIR.
+const NOT_PROJECTS = new Set(["trash", "imports", "exports", "mcp-backups"])
+const TRASHED_NAME = /^(.+)-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z$/
 
 function clean(v: string | undefined): string {
   return (v || "").trim().replace(/^"(.*)"$/, "$1")
@@ -132,7 +138,7 @@ async function findProjectDirs(dir: string): Promise<{ id: string; from: string 
     return out
   }
   for (const n of names) {
-    if (n.startsWith(".") || !ID_RE.test(n)) continue
+    if (n.startsWith(".") || !ID_RE.test(n) || NOT_PROJECTS.has(n)) continue
     const full = path.join(dir, n)
     if (await hasMeta(full)) {
       out.push({ id: n, from: full })
@@ -149,6 +155,34 @@ async function findProjectDirs(dir: string): Promise<{ id: string; from: string 
   return out
 }
 
+/**
+ * An earlier version took <data>/trash for a folder of older projects and moved deleted ones back into projects/,
+ * where they showed up as projects that could be neither opened nor deleted. Such a folder is named "<id>-<time>"
+ * while its meta.json still says "<id>".
+ */
+async function returnTrashed(projects: string) {
+  const trash = path.join(dataRoot()!, TRASH_DIR)
+  let names: string[] = []
+  try {
+    names = await readdir(projects)
+  } catch {
+    return
+  }
+  for (const name of names) {
+    const id = TRASHED_NAME.exec(name)?.[1]
+    if (!id) continue
+    try {
+      const meta = JSON.parse(await readFile(path.join(projects, name, "meta.json"), "utf8")) as ProjectMeta
+      if (meta.id !== id) continue
+      await mkdir(trash, { recursive: true })
+      await moveDir(path.join(projects, name), path.join(trash, name))
+      console.log(`[store] deleted project ${id} had been brought back; moved to ${path.join(trash, name)}`)
+    } catch (e) {
+      console.error(`[store] could not check ${name}:`, (e as Error).message)
+    }
+  }
+}
+
 const gm = globalThis as unknown as { __capMigration?: Promise<void> }
 
 /**
@@ -162,6 +196,7 @@ export function ensureMigrated(): Promise<void> {
     const target = storeRoot()
     if (!target) return
     await mkdir(target, { recursive: true })
+    await returnTrashed(target)
     const sources = (process.env.CAP_LEGACY_PROJECTS_DIRS || "").split(path.delimiter).map(clean).filter(Boolean).map((d) => path.resolve(d))
     sources.push(target)
     let moved = 0

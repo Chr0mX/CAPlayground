@@ -313,7 +313,7 @@ function createServer(): McpServer {
   server.registerTool(
     "delete_project",
     {
-      description: "Delete a project. Its folder is moved to the trash folder next to the projects, so it can be restored by hand.",
+      description: "Delete a project. Its folder is moved to the .trash folder next to the projects folder, so it can be restored by hand.",
       inputSchema: z.object({ project_id: projectId }).strict(),
       annotations: { destructiveHint: true },
     },

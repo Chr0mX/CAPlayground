@@ -111,5 +111,6 @@ derived from the file name, so renaming a file drops those extra tags.
 
 One-time migration at first use: project folders found in the older locations (`projects.txt`, `projects-data/`, passed by the launcher
 as `CAP_LEGACY_PROJECTS_DIRS`, plus account sub-folders such as `<projects>/<account>/<id>`) are **moved** into `projects\<id>`;
-an id that already exists is left alone. The first time a browser loads the projects list it also copies its own browser-storage
+an id that already exists is left alone. The data folder's own `imports\`, `exports\`, `mcp-backups\` and trash folders are never
+treated as projects; a deleted project that an earlier version had moved back into `projects\` is returned to `.trash\`. The first time a browser loads the projects list it also copies its own browser-storage
 projects to the server (the local copy is kept). Unset both variables to go back to browser storage.
