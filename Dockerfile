@@ -1,4 +1,4 @@
-# CAPlayground server image. Build from the repository root: docker compose build
+# CAPlayground server image. Build from the repository root: docker compose -f compose.yaml -f compose.build.yaml build
 # Debian rather than Alpine: the prebuilt native modules (sharp, Next's compiler) are the usual glibc ones.
 # Node 22.13 is the oldest that has node:sqlite, where accounts are stored, without a flag.
 ARG NODE_IMAGE=node:22-bookworm-slim

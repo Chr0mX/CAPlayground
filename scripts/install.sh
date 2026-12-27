@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # CAPlayground server installer for Linux. It runs the server in Docker.
 #
-#   curl -fsSL https://raw.githubusercontent.com/Chr0mX/CAPlayground/mcp-server/scripts/install.sh | sudo bash
+#   curl -fsSL https://raw.githubusercontent.com/Chr0mX/CAPlayground/main/scripts/install.sh | sudo bash
 #
-# Options go after "bash -s --". Run with --help for the list. Running it again upgrades an existing installation and
+# It runs the image published by .github/workflows/docker.yml. Building the image here (--build, --source) is for working
+# on the code. Options go after "bash -s --". Run with --help for the list. Running it again upgrades an existing installation and
 # keeps its settings and data.
 set -Eeuo pipefail
 
 REPO="${CAP_REPO:-Chr0mX/CAPlayground}"
-DEFAULT_REF="mcp-server"
+DEFAULT_REF="main"
+IMAGE_REPO="${CAP_IMAGE_REPO:-ghcr.io/${REPO,,}}"
 DEFAULT_DIR="/opt/caplayground"
 MARKER=".caplayground-install"
 KEEP_BACKUPS=3
@@ -22,6 +24,8 @@ HOSTS=""
 REF=""
 SOURCE=""
 IMAGE=""
+TAG=""
+BUILD=0
 ASSUME_YES=0
 UNINSTALL=0
 PURGE=0
@@ -39,9 +43,11 @@ Usage: install.sh [options]
   --http-port N     plain port that redirects to HTTPS and serves the certificate (default 3000)
   --dir PATH        where to install (default $DEFAULT_DIR)
   --data-dir PATH   where accounts, projects and wallpapers are kept (default <dir>/data)
-  --ref REF         branch, tag or commit to install (default $DEFAULT_REF; kept for upgrades)
-  --source PATH     build from a local copy of the repository instead of downloading it
-  --image NAME      use a prebuilt image instead of building one
+  --tag TAG         published image to run: latest (default), a version such as 1.0.0, or sha-<commit>
+  --image NAME      another image altogether
+  --build           for development: build the image here from the code at --ref
+  --source PATH     for development: build the image from a local copy of the repository
+  --ref REF         branch, tag or commit for the compose file and --build (default $DEFAULT_REF)
   --yes             do not ask questions
   --uninstall       stop and remove the server; settings and data stay
   --purge           with --uninstall: also delete the installation folder, data included
@@ -71,7 +77,7 @@ confirm() {
 parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --host | --port | --http-port | --dir | --data-dir | --ref | --source | --image)
+      --host | --port | --http-port | --dir | --data-dir | --ref | --source | --image | --tag)
         [[ $# -ge 2 && -n "$2" ]] || die "$1 needs a value."
         case "$1" in
           --host) HOSTS="$2" ;;
@@ -82,9 +88,11 @@ parse_args() {
           --ref) REF="$2" ;;
           --source) SOURCE="$2" ;;
           --image) IMAGE="$2" ;;
+          --tag) TAG="$2" ;;
         esac
         shift 2
         ;;
+      --build) BUILD=1; shift ;;
       --yes | -y) ASSUME_YES=1; shift ;;
       --uninstall) UNINSTALL=1; shift ;;
       --purge) PURGE=1; shift ;;
@@ -116,6 +124,15 @@ check_args() {
   [[ -z "$HOSTS" || "$HOSTS" =~ ^[A-Za-z0-9.:,-]+$ ]] || die "--host takes names and addresses separated by commas, without spaces."
   [[ -z "$REF" || ( "$REF" =~ ^[A-Za-z0-9._/-]+$ && "$REF" != *..* ) ]] || die "not a branch, tag or commit: $REF"
   [[ -z "$IMAGE" || "$IMAGE" =~ ^[A-Za-z0-9._/:@-]+$ ]] || die "not an image name: $IMAGE"
+  [[ -z "$TAG" || "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$ ]] || die "not an image tag: $TAG"
+  [[ -z "$IMAGE" || -z "$TAG" ]] || die "give either --image or --tag."
+  if [[ "$BUILD" == 1 || -n "$SOURCE" ]]; then
+    [[ -z "$IMAGE$TAG" ]] || die "either build (--build, --source) or run a published image (--image, --tag)."
+  fi
+  if [[ -n "$SOURCE" ]]; then
+    [[ -d "$SOURCE" ]] || die "no such folder: $SOURCE"
+    SOURCE="$(cd "$SOURCE" && pwd)" # kept for upgrades, which may be run from elsewhere
+  fi
   check_folder "$DIR" "--dir"
   [[ -z "$DATA_DIR" ]] || check_folder "$DATA_DIR" "--data-dir"
   DIR="${DIR%/}"
@@ -133,6 +150,33 @@ set_env() {
   printf '%s=%s\n' "$key" "$value" >>"$tmp"
   chmod 600 "$tmp"
   mv -f -- "$tmp" "$file"
+}
+
+unset_env() {
+  [[ -f "$DIR/.env" ]] || return 0
+  local tmp
+  tmp="$(mktemp "$DIR/.env.XXXXXX")"
+  grep -v "^$1=" "$DIR/.env" >"$tmp" || true
+  chmod 600 "$tmp"
+  mv -f -- "$tmp" "$DIR/.env"
+}
+
+# Published images are the normal way and building is for working on the code. The command line decides, else what
+# this installation did before.
+choose_image() {
+  if [[ -n "$SOURCE" ]]; then
+    BUILD=1
+  elif [[ "$BUILD" == 1 || -n "$IMAGE" ]]; then
+    return 0
+  elif [[ -n "$TAG" ]]; then
+    IMAGE="$IMAGE_REPO:$TAG"
+  elif [[ "$(get_env CAP_BUILD)" == 1 ]]; then
+    BUILD=1
+    SOURCE="$(get_env CAP_BUILD_FROM)"
+  else
+    IMAGE="$(get_env CAP_IMAGE)"
+    IMAGE="${IMAGE:-$IMAGE_REPO:latest}"
+  fi
 }
 
 # ---- the machine -----------------------------------------------------------------------------------------------------
@@ -153,16 +197,20 @@ check_machine() {
 }
 
 check_room() {
-  if [[ -z "$IMAGE" && -r /proc/meminfo ]]; then
-    local memory
-    memory="$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)"
-    ((memory >= 900)) || warn "this machine has ${memory} MB of memory; building was only tried with 1 GB or more."
+  local need=2 want=3
+  if ((BUILD)); then
+    need=3 want=5
+    if [[ -r /proc/meminfo ]]; then
+      local memory
+      memory="$(awk '/^MemTotal:/ {print int($2 / 1024)}' /proc/meminfo)"
+      ((memory >= 900)) || warn "this machine has ${memory} MB of memory; building was only tried with 1 GB or more."
+    fi
   fi
   local parent="$DIR" free
   while [[ ! -d "$parent" ]]; do parent="$(dirname "$parent")"; done
   free="$(df -Pk "$parent" | awk 'NR == 2 {print int($4 / 1048576)}')"
-  ((free >= 3)) || die "only ${free} GB free under $parent; at least 3 GB are needed (5 GB recommended)."
-  ((free >= 5)) || warn "only ${free} GB free under $parent; 5 GB are recommended."
+  ((free >= need)) || die "only ${free} GB free under $parent; at least $need GB are needed ($want GB recommended)."
+  ((free >= want)) || warn "only ${free} GB free under $parent; $want GB are recommended."
 }
 
 port_busy() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
@@ -217,13 +265,18 @@ compose() { (cd "$DIR" && docker compose "$@" </dev/null); }
 
 # ---- what gets installed ----------------------------------------------------------------------------------------------
 
-# Puts the source of the wanted version in $DIR/src.new.
+# Puts what the wanted version needs in $DIR/src.new: the compose file, and to build also the code.
 fetch_source() {
   local target="$DIR/src.new"
   rm -rf -- "$target"
   mkdir -p "$target"
+  if ((!BUILD)); then
+    curl -fsSL --retry 3 "https://raw.githubusercontent.com/$REPO/$REF/compose.yaml" -o "$target/compose.yaml" ||
+      die "could not download compose.yaml from $REPO at $REF."
+    return 0
+  fi
   if [[ -n "$SOURCE" ]]; then
-    [[ -f "$SOURCE/Dockerfile" && -f "$SOURCE/compose.yaml" ]] || die "$SOURCE is not a CAPlayground copy with a Dockerfile."
+    [[ -d "$SOURCE" ]] || die "the code this installation was built from is gone: $SOURCE (use --build, --source or --tag)."
     tar -C "$SOURCE" --exclude=.git --exclude=node_modules --exclude=.next --exclude=data --exclude=projects-data --exclude=certs --exclude='.env*' --exclude=caplayground.local.env -cf - . | tar -C "$target" -xf -
   else
     step "Downloading $REPO ($REF)"
@@ -231,7 +284,8 @@ fetch_source() {
       die "could not download $REPO at $REF."
     tar -xzf "$TMP/source.tar.gz" -C "$target" --strip-components=1
   fi
-  [[ -f "$target/Dockerfile" && -f "$target/compose.yaml" ]] || die "$REPO at $REF has no Dockerfile; choose a newer --ref."
+  [[ -f "$target/Dockerfile" && -f "$target/compose.yaml" && -f "$target/compose.build.yaml" ]] ||
+    die "${SOURCE:-$REPO at $REF} has no Dockerfile and compose.build.yaml; choose a newer version."
 }
 
 prepare_data() {
@@ -279,23 +333,32 @@ write_env() {
     [[ -n "$(get_env CAP_TLS_NAMES)" ]] || warn "no network address found; set CAP_TLS_NAMES in $DIR/.env so that other devices can connect."
   fi
   set_env CAP_DATA_DIR "$DATA_DIR"
-  set_env CAP_SOURCE_DIR ./src
-  set_env CAP_REF "$REF"
-  if [[ -n "$IMAGE" ]]; then set_env CAP_IMAGE "$IMAGE"; fi
-  # For machines that build behind a mirror or a proxy.
   local key
-  for key in CAP_NODE_IMAGE CAP_BUILD_NETWORK; do
-    [[ -z "${!key:-}" ]] || set_env "$key" "${!key}"
-  done
+  if ((BUILD)); then
+    unset_env CAP_IMAGE
+    set_env CAP_BUILD 1
+    set_env COMPOSE_FILE compose.yaml:compose.build.yaml
+    set_env CAP_SOURCE_DIR ./src
+    if [[ -n "$SOURCE" ]]; then set_env CAP_BUILD_FROM "$SOURCE"; else unset_env CAP_BUILD_FROM; fi
+    # For machines that build behind a mirror or a proxy.
+    for key in CAP_NODE_IMAGE CAP_BUILD_NETWORK; do
+      [[ -z "${!key:-}" ]] || set_env "$key" "${!key}"
+    done
+  else
+    set_env CAP_IMAGE "$IMAGE"
+    for key in CAP_BUILD CAP_BUILD_FROM COMPOSE_FILE CAP_SOURCE_DIR; do unset_env "$key"; done
+  fi
+  unset_env CAP_REF # written by the first version of this script
+  if [[ "$REF" == "$DEFAULT_REF" ]]; then unset_env CAP_SOURCE_REF; else set_env CAP_SOURCE_REF "$REF"; fi
 }
 
 build_or_pull() {
-  if [[ -n "$(get_env CAP_IMAGE)" ]]; then
-    step "Fetching the image $(get_env CAP_IMAGE)"
-    compose pull
-  else
+  if ((BUILD)); then
     step "Building the image (a few minutes the first time)"
     compose build --pull
+  else
+    step "Fetching the image $IMAGE"
+    compose pull
   fi
 }
 
@@ -346,8 +409,9 @@ install_or_upgrade() {
   fi
 
   # Settings of an existing installation apply unless the command line says otherwise.
-  [[ -n "$REF" ]] || REF="$(get_env CAP_REF)"
+  [[ -n "$REF" ]] || REF="$(get_env CAP_SOURCE_REF)"
   [[ -n "$REF" ]] || REF="$DEFAULT_REF"
+  choose_image
   local previous_data
   previous_data="$(get_env CAP_DATA_DIR)"
   if [[ -n "$previous_data" && -n "$DATA_DIR" && "${DATA_DIR%/}" != "$previous_data" ]]; then
@@ -387,6 +451,7 @@ install_or_upgrade() {
     had_previous=1
     cp -p -- "$DIR/.env" "$TMP/env.previous"
     cp -p -- "$DIR/compose.yaml" "$TMP/compose.previous"
+    [[ ! -f "$DIR/compose.build.yaml" ]] || cp -p -- "$DIR/compose.build.yaml" "$TMP/compose.build.previous"
     # A tag can move to the new version when it is pulled or built, so the running image gets a second name.
     docker tag "$old_image" caplayground:previous 2>/dev/null || true
   fi
@@ -394,6 +459,8 @@ install_or_upgrade() {
   [[ ! -d "$DIR/src" ]] || mv -- "$DIR/src" "$DIR/src.old"
   mv -- "$DIR/src.new" "$DIR/src"
   cp -- "$DIR/src/compose.yaml" "$DIR/compose.yaml"
+  rm -f -- "$DIR/compose.build.yaml"
+  ((!BUILD)) || cp -- "$DIR/src/compose.build.yaml" "$DIR/compose.build.yaml"
   write_env
 
   if ! build_or_pull; then
@@ -437,6 +504,8 @@ put_back_files() {
   mv -- "$DIR/src.old" "$DIR/src"
   cp -p -- "$TMP/env.previous" "$DIR/.env"
   cp -p -- "$TMP/compose.previous" "$DIR/compose.yaml"
+  rm -f -- "$DIR/compose.build.yaml"
+  [[ ! -f "$TMP/compose.build.previous" ]] || cp -p -- "$TMP/compose.build.previous" "$DIR/compose.build.yaml"
 }
 
 report() {
@@ -462,6 +531,7 @@ report() {
   say "  Settings > General > About > Certificate Trust Settings)."
   say ""
   say "Wallpapers      put .tendies or .ca files in $DATA_DIR/imports"
+  if ((BUILD)); then say "Version         built on this server"; else say "Version         $IMAGE"; fi
   say "Settings        $DIR/.env"
   say "Data            $DATA_DIR"
   say "Logs            cd $DIR && docker compose logs -f"
@@ -493,7 +563,9 @@ uninstall() {
   if command -v docker >/dev/null; then
     ensure_docker
     [[ ! -f "$DIR/compose.yaml" ]] || compose down --remove-orphans
-    docker image rm caplayground:local caplayground:previous >/dev/null 2>&1 || true
+    local image
+    image="$(get_env CAP_IMAGE)"
+    docker image rm caplayground:local caplayground:previous ${image:+"$image"} >/dev/null 2>&1 || true
   fi
   if ((PURGE)); then
     rm -rf -- "$DIR"

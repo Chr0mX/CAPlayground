@@ -2,18 +2,15 @@
 #
 #   printf 'CAP_TLS_NAMES=192.168.1.20\nAUTH_STARTUP_ADMIN=false\nAUTH_SETUP_TOKEN=%s\n' "$(openssl rand -hex 24)" > .env
 #   mkdir -p data && sudo chown 1000:1000 data
-#   docker compose up -d --build
+#   docker compose up -d
+#
+# This runs the published image. To build from the code instead (development), see compose.build.yaml.
 #
 # CAP_TLS_NAMES is the address (or names, comma separated) people use to reach this machine. The setup token in .env is
 # asked for once, when the first account is created.
 services:
   caplayground:
-    image: ${CAP_IMAGE:-caplayground:local}
-    build:
-      context: ${CAP_SOURCE_DIR:-.}
-      network: ${CAP_BUILD_NETWORK:-default}
-      args:
-        NODE_IMAGE: ${CAP_NODE_IMAGE:-node:22-bookworm-slim}
+    image: ${CAP_IMAGE:-ghcr.io/chr0mx/caplayground:latest}
     init: true
     restart: unless-stopped
     env_file: .env

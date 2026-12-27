@@ -1,7 +1,8 @@
 # Builds the server image on amd64 and arm64, runs each one (scripts/ci/smoke-test.sh), and publishes them as one
 # multi-platform image to ghcr.io/<owner>/<repo>. Pull requests are built and run, never published.
 #
-# Tags: the branch name and sha-<commit> for a push to main or mcp-server; for a tag v1.2.3 also 1.2.3, 1.2 and latest.
+# Tags: latest (the newest main, which the installer runs by default), the branch name and sha-<commit> for a push to
+# main or mcp-server; for a tag v1.2.3 also 1.2.3 and 1.2.
 name: Docker image
 
 on:
@@ -142,7 +143,9 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ${{ steps.image.outputs.name }}
+          flavor: latest=false
           tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
             type=ref,event=branch
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}

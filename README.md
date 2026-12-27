@@ -38,23 +38,23 @@ Double-click `Start-CAPlayground.bat`. It installs dependencies, builds when the
 
 ### Linux server: one command
 
-For a Debian or Ubuntu server, x86-64 or 64-bit ARM. The installer runs CAPlayground in Docker (installing Docker first if it is missing), builds the image and starts it.
+For a Debian or Ubuntu server, x86-64 or 64-bit ARM. The installer runs the published Docker image, installing Docker first if it is missing. Nothing is built on your server.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Chr0mX/CAPlayground/mcp-server/scripts/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/Chr0mX/CAPlayground/main/scripts/install.sh | sudo bash
 ```
 
 It runs as root, so to read it before running it:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Chr0mX/CAPlayground/mcp-server/scripts/install.sh -o install.sh
+curl -fsSL https://raw.githubusercontent.com/Chr0mX/CAPlayground/main/scripts/install.sh -o install.sh
 ```
 
 ```bash
 less install.sh && sudo bash install.sh
 ```
 
-**Needs:** 1 GB of memory, 5 GB of free disk, ports `3443` and `3000`, and internet access while installing.
+**Needs:** 1 GB of memory, 3 GB of free disk, ports `3443` and `3000`, and internet access.
 
 **When it finishes** it prints the address, a setup token and where everything is:
 
@@ -65,7 +65,7 @@ less install.sh && sudo bash install.sh
 **Options** go after `bash -s --`, for example on a cloud server, where the address it detects is usually a private one:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Chr0mX/CAPlayground/mcp-server/scripts/install.sh | sudo bash -s -- --host 203.0.113.7,wallpapers.example.com --port 8443
+curl -fsSL https://raw.githubusercontent.com/Chr0mX/CAPlayground/main/scripts/install.sh | sudo bash -s -- --host 203.0.113.7,wallpapers.example.com --port 8443
 ```
 
 | Option | Default | Meaning |
@@ -73,8 +73,8 @@ curl -fsSL https://raw.githubusercontent.com/Chr0mX/CAPlayground/mcp-server/scri
 | `--host` | detected address and name | Addresses or names people use; the certificate is made for them |
 | `--port`, `--http-port` | `3443`, `3000` | HTTPS port, and the plain port that redirects and hands out the certificate |
 | `--dir`, `--data-dir` | `/opt/caplayground`, `<dir>/data` | Where to install, and where accounts, projects and wallpapers are kept |
-| `--ref` | `mcp-server` | Branch, tag or commit to install |
-| `--image` | build on the server | Use a published image instead, such as `ghcr.io/chr0mx/caplayground:mcp-server` |
+| `--tag` | `latest` | Which published image: `latest` (the newest `main`), a version such as `1.0.0`, or `sha-<commit>` |
+| `--image` | | Another image altogether, such as a fork's |
 | `--yes` | | Ask no questions |
 | `--uninstall` | | Stop and remove the server; settings and data stay. Add `--purge` to delete them too |
 
@@ -86,7 +86,7 @@ curl -fsSL https://raw.githubusercontent.com/Chr0mX/CAPlayground/mcp-server/scri
 |---|---|
 | See the state and the log | `sudo docker compose ps`, `sudo docker compose logs -f` |
 | Change a setting | Edit `.env`, then `sudo docker compose up -d` |
-| Update | Run the installer again. It keeps settings and data, backs the data up first and goes back if the new version does not start |
+| Update | Run the installer again. It fetches the newest image, keeps settings and data, backs the data up first and goes back if the new version does not start |
 | Back up | `sudo docker compose stop && sudo tar -czf ~/caplayground-backup.tar.gz data .env && sudo docker compose start` |
 | Reset the admin password | `sudo docker compose exec caplayground node /app/scripts/reset-admin.mjs` |
 
@@ -103,28 +103,30 @@ AUTH_RP_ID=wallpapers.example.com
 
 `CAP_BIND` keeps the ports closed to other machines. `TRUST_PROXY` covers Docker's usual network addresses, which is where the proxy's connections appear to come from.
 
-**Prebuilt image.** The [Docker image workflow](.github/workflows/docker.yml) builds the image for x86-64 and 64-bit ARM, runs each one and publishes it to `ghcr.io/chr0mx/caplayground`: tagged with the branch name and `sha-<commit>` on a push to `main` or `mcp-server`, and as `1.2.3`, `1.2` and `latest` for a tag `v1.2.3`. To install from it without building:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Chr0mX/CAPlayground/mcp-server/scripts/install.sh | sudo bash -s -- --image ghcr.io/chr0mx/caplayground:mcp-server
-```
-
-The package is public, so no sign-in is needed to fetch it. In a fork, check the visibility on the package's page under **Package settings**.
-
 **Without the script,** with Docker and its Compose plugin already installed:
 
 ```bash
-git clone -b mcp-server https://github.com/Chr0mX/CAPlayground.git
+git clone https://github.com/Chr0mX/CAPlayground.git
 ```
 
 ```bash
 cd CAPlayground
 printf 'CAP_TLS_NAMES=192.168.1.20\nAUTH_STARTUP_ADMIN=false\nAUTH_SETUP_TOKEN=%s\n' "$(openssl rand -hex 24)" > .env
 mkdir -p data && sudo chown 1000:1000 data
-sudo docker compose up -d --build
+sudo docker compose up -d
 ```
 
-Use your server's address for `CAP_TLS_NAMES`, and read the setup token from `.env`.
+Use your server's address for `CAP_TLS_NAMES`, and read the setup token from `.env`. To update: `git pull && sudo docker compose pull && sudo docker compose up -d`.
+
+**The published image** is `ghcr.io/chr0mx/caplayground`. The [Docker image workflow](.github/workflows/docker.yml) builds it for x86-64 and 64-bit ARM, runs each one and publishes it only if both work. A push to `main` gives `latest`, `main` and `sha-<commit>`; a tag `v1.2.3` gives `1.2.3` and `1.2`. The package is public. In a fork, check its visibility under **Package settings**.
+
+**For development,** build the image from your own code instead. It needs 5 GB of free disk:
+
+```bash
+sudo docker compose -f compose.yaml -f compose.build.yaml up -d --build
+```
+
+The installer can do the same: `--source <folder>` builds from a local copy, and `--build --ref <branch>` from GitHub. Give a test install its own `--dir`, `--port` and `--http-port` so it does not touch the real one.
 
 The Docker setup does not include the optional Supabase cloud features or the MCP server.
 

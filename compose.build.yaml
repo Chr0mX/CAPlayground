@@ -1,0 +1,11 @@
+# For development: build the image from this code instead of running the published one.
+#
+#   docker compose -f compose.yaml -f compose.build.yaml up -d --build
+services:
+  caplayground:
+    image: caplayground:local
+    build:
+      context: ${CAP_SOURCE_DIR:-.}
+      network: ${CAP_BUILD_NETWORK:-default}
+      args:
+        NODE_IMAGE: ${CAP_NODE_IMAGE:-node:22-bookworm-slim}
