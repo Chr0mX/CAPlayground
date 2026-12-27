@@ -1,4 +1,5 @@
-# For development: build the image from this code instead of running the published one.
+# For development: build the image from this code instead of running the published one. Needs the .env and data
+# folder described in compose.yaml.
 #
 #   docker compose -f compose.yaml -f compose.build.yaml up -d --build
 services:

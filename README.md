@@ -120,7 +120,7 @@ Use your server's address for `CAP_TLS_NAMES`, and read the setup token from `.e
 
 **The published image** is `ghcr.io/chr0mx/caplayground`. The [Docker image workflow](.github/workflows/docker.yml) builds it for x86-64 and 64-bit ARM, runs each one and publishes it only if both work. A push to `main` gives `latest`, `main` and `sha-<commit>`; a tag `v1.2.3` gives `1.2.3` and `1.2`. The package is public. In a fork, check its visibility under **Package settings**.
 
-**For development,** build the image from your own code instead. It needs 5 GB of free disk:
+**For development,** build the image from your own code instead, with the same `.env` and `data/` as above. It needs 5 GB of free disk:
 
 ```bash
 sudo docker compose -f compose.yaml -f compose.build.yaml up -d --build
