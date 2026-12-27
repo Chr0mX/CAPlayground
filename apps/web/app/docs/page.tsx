@@ -57,7 +57,7 @@ export default function DocsPage() {
               server, so your projects, imports and accounts stay on it.
             </p>
             <ol>
-              <li>Sign in (see <a href="#accounts">Accounts</a>). On the server PC you are signed in automatically as the local admin.</li>
+              <li>Sign in (see <a href="#accounts">Accounts</a>). On a Windows server PC you are signed in automatically as the local admin.</li>
               <li>Open <Link href="/projects">Projects</Link> and create a project, or import a <code>.tendies</code>, <code>.ca</code> or <code>.zip</code> file.</li>
               <li>Design it in the editor, then export it as a <code>.tendies</code> file or a <code>.ca</code> bundle (<a href="#export">Exporting</a>).</li>
               <li>Browse ready-made wallpapers in the <Link href="/wallpapers">gallery</Link>.</li>
@@ -69,9 +69,9 @@ export default function DocsPage() {
               <li><strong>First start.</strong> If no admin exists, the server creates one named <code>admin</code> with a random password and prints it once in its terminal window. Sign in with it and change it under <Link href="/security">Account &amp; Security</Link>.</li>
               <li><strong>Creating accounts.</strong> There is no public sign-up. An admin creates accounts on the <Link href="/admin/users">Users</Link> page.</li>
               <li><strong>Passkeys.</strong> Under <Link href="/security">Account &amp; Security</Link> you can add several passkeys with your own names (for example &ldquo;MacBook Touch ID&rdquo;) and remove them again. Then use <em>Sign in with Passkey</em> on the log-in screen.</li>
-              <li><strong>On the server PC.</strong> Opened from the PC that runs the server (<code>localhost</code>), you are the local admin without signing in. This never applies to requests that come through a reverse proxy.</li>
+              <li><strong>On the server PC.</strong> When the server was started with <code>Start-CAPlayground.bat</code>, opening it on that PC (<code>localhost</code>) makes you the local admin without signing in. Elsewhere you sign in as usual. If a reverse proxy runs on the same computer, set <code>TRUST_PROXY</code> or <code>AUTH_ORIGIN</code>, which switches this off.</li>
               <li><strong>Signed-in devices.</strong> <Link href="/security">Account &amp; Security</Link> lists every device you are signed in on and can sign any of them out. Sessions stay alive while you use them and end after 30 days at most.</li>
-              <li><strong>Lost admin password.</strong> On the server machine run <code>npm run reset-admin</code> in <code>apps/web</code> (it prints a new password), or open the app on the server PC and reset it on the <Link href="/admin/users">Users</Link> page.</li>
+              <li><strong>Lost admin password.</strong> On the server machine run <code>npm run reset-admin</code> in <code>apps/web</code> (it prints a new password), or, where the server PC is signed in automatically, open the app there and reset it on the <Link href="/admin/users">Users</Link> page.</li>
             </ul>
           </Section>
 
@@ -142,7 +142,7 @@ export default function DocsPage() {
             <ul>
               <li><code>CAPLAYGROUND_DIR</code>: the data folder. <code>HTTPS_PORT</code>: the port the app is served on, over HTTPS (default 3443). <code>PORT</code>: the plain http port that redirects there (default 3000).</li>
               <li><code>AUTH_STARTUP_ADMIN</code>, <code>INITIAL_ADMIN_USER</code>, <code>INITIAL_ADMIN_PASSWORD</code>: how the first admin is created.</li>
-              <li><code>AUTH_BYPASS_LOCALHOST</code>: whether the server PC is signed in automatically.</li>
+              <li><code>AUTH_BYPASS_LOCALHOST</code>: whether the server PC is signed in automatically. Unset, it is on only with the Windows launcher.</li>
               <li><code>AUTH_STORAGE</code>: <code>auto</code>, <code>local</code> or <code>supabase</code>.</li>
             </ul>
           </Section>

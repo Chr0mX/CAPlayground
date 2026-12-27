@@ -75,6 +75,9 @@ if (readStamp(buildStamp) !== commit || !fs.existsSync(path.join(web, '.next', '
 }
 
 const env = { ...process.env, PORT: String(PORT), HOST: process.env.HOST || '0.0.0.0' };
+// On Windows this starts a server for the person at this PC, who then need not sign in (apps/web/lib/auth/config.ts).
+// Linux and macOS installs are often servers behind a proxy, so nothing is assumed there.
+if (isWin) env.CAP_DESKTOP ||= 'true';
 // Data root for server-side storage, one tidy folder:
 //   <root>\projects\<project id>   projects, shared by every account
 //   <root>\imports                   .tendies library (read-only; drop files here)
@@ -136,7 +139,6 @@ for (const ip of lan) console.log(`On your network:          https://${ip}:${HTT
 console.log(`Settings:                 ${cfgFile}  (private overrides: caplayground.local.env)`);
 console.log(`Accounts:                 ${(env.NEXT_PUBLIC_SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY && env.AUTH_STORAGE !== 'local') ? 'Supabase' : 'local database (' + env.AUTH_DB_PATH + ')'}`);
 console.log(`Data folder:              ${dataRoot ? dataRoot + '  (projects, imports, user imports)' : 'off (projects stay in each browser)'}`);
-console.log('Opened from this PC (127.0.0.1) you are the local admin without signing in; every other device must sign in.');
 console.log('First run on a new database: use "Get Started" to create the admin. Close this window or press Ctrl+C to stop.\n');
 
 let stopping = false;

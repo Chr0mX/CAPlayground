@@ -94,7 +94,7 @@ Notes:
 ### First start
 
 - If no admin exists yet, the server creates one named `admin` with a random password and prints it **once** in the terminal window. Keep that window visible on the first run.
-- Opened on the PC that runs the server (`https://localhost:3443`), you are signed in as the local admin without a password. Every other device, and any request through a reverse proxy, has to log in. Opening the server by its network address on the same PC also asks for a login.
+- Started with `Start-CAPlayground.bat` and opened on that PC (`https://localhost:3443`), you are signed in as the local admin without a password. Every other device has to log in, as does the same PC by its network address, and every Linux or macOS install. `AUTH_BYPASS_LOCALHOST=true` or `false` in `caplayground.local.env` overrides this. Keep it off where a reverse proxy runs on the same computer; setting `TRUST_PROXY` or `AUTH_ORIGIN` for the proxy switches the Windows default off.
 - Admins create further accounts on the **Users** page; there is no public sign-up. To choose the first admin's login yourself, set `INITIAL_ADMIN_USER` and `INITIAL_ADMIN_PASSWORD` in `caplayground.local.env`, or set `AUTH_STARTUP_ADMIN=false` to create the owner on the Get Started screen instead.
 - Lost the admin password? On the server machine run `npm run reset-admin` in `apps/web` (or `node scripts/reset-admin.mjs [username]`). It prints a new password and signs that account out everywhere.
 
@@ -110,7 +110,7 @@ All settings live in `caplayground.env` in the repository root: safe defaults, c
 | `IMPORTS_DIR` | `projects-data/imports` | Folder behind the gallery's Local tab |
 | `AUTH_STORAGE` | `auto` | `auto`, `local` (SQLite file) or `supabase` |
 | `AUTH_STARTUP_ADMIN` | `true` | Create `admin` with a random password on first start |
-| `AUTH_BYPASS_LOCALHOST` | `true` | Signed in automatically on the server PC |
+| `AUTH_BYPASS_LOCALHOST` | off (on with the Windows launcher) | Signed in automatically on the server PC |
 | `DOWNLOAD_TAG_MATCH` | `any` | One allowed tag is enough (`any`) or every tag must be allowed (`all`) |
 | `TRUST_PROXY`, `AUTH_ORIGIN`, `AUTH_RP_ID` | unset | Reverse proxy and passkey domain settings |
 

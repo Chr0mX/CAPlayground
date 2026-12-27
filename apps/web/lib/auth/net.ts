@@ -254,11 +254,12 @@ function hostnameOf(hostHeader: string): string {
 
 /**
  * Localhost bypass decision. All of these must hold:
- *  - AUTH_BYPASS_LOCALHOST is on (default)
+ *  - AUTH_BYPASS_LOCALHOST is on (off by default, on with the Windows launcher: see config.ts)
  *  - the direct socket peer (vouched for by server.mjs) is a loopback address
  *  - the client's request carried no proxy/forwarding header at all
  *  - the Host header is a loopback name (stops DNS rebinding; AUTH_BYPASS_ANY_HOST=true lifts this)
- * A reverse proxy running on the same machine fails the third condition and must authenticate.
+ * A reverse proxy on the same machine fails the third condition only if it adds a forwarding header. One that adds none
+ * cannot be told apart from a browser on the server, which is why the bypass is off by default.
  */
 export function isLocalhostBypass(headers: Headers): boolean {
   const cfg = getAuthConfig()

@@ -76,15 +76,24 @@ export type TagMatchMode = "any" | "all"
 
 export function getAuthConfig() {
   const tagMatch: TagMatchMode = /^all$/i.test(process.env.DOWNLOAD_TAG_MATCH || "") ? "all" : "any"
+  const rpId = (process.env.AUTH_RP_ID || "").trim()
+  const origins = readList("AUTH_ORIGIN").map((o) => o.replace(/\/+$/, ""))
+  // The Windows launcher (CAP_DESKTOP) starts a server for the person at that PC, unless the server is set up to be
+  // reached from elsewhere.
+  const desktop = readBool("CAP_DESKTOP", false) && !rpId && !origins.length && getTrustProxy().mode === "none"
   return {
-    bypassLocalhost: readBool("AUTH_BYPASS_LOCALHOST", true),
+    /**
+     * Signs in whoever is at the server itself, without a password. Off unless asked for: a reverse proxy on the same
+     * machine that adds no forwarding header looks exactly like a browser on it, and would sign in the whole world.
+     */
+    bypassLocalhost: readBool("AUTH_BYPASS_LOCALHOST", desktop),
     /** Extra safety: bypass only when the Host header is also a loopback name (blocks DNS rebinding). */
     bypassAnyHost: readBool("AUTH_BYPASS_ANY_HOST", false),
     bypassLogWindowMs: readInt("AUTH_BYPASS_LOG_WINDOW_MINUTES", 60, 1) * 60_000,
 
-    rpId: (process.env.AUTH_RP_ID || "").trim(),
+    rpId,
     rpName: (process.env.AUTH_RP_NAME || "").trim() || "CAPlayground",
-    origins: readList("AUTH_ORIGIN").map((o) => o.replace(/\/+$/, "")),
+    origins,
 
     sessionTtlMs: readInt("AUTH_SESSION_TTL_HOURS", 24 * 7, 1) * 3_600_000,
     /** Hard cap on a session's total life even if it is used every day (sessions slide forward while in use). */

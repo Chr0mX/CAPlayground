@@ -8,7 +8,9 @@ export async function register() {
   const mode = storageMode()
   const accounts = mode === "supabase" ? "Supabase" : mode === "local" ? `local database (${localDbPath()})` : "NOT AVAILABLE (see AUTH_STORAGE / Supabase settings)"
   const projects = storeRoot()
-  console.log(`[caplayground] node ${process.versions.node} | accounts: ${accounts} | projects: ${projects ?? "browser storage"}`)
+  const { getAuthConfig } = await import("@/lib/auth/config")
+  const atThisComputer = getAuthConfig().bypassLocalhost ? "not needed (set TRUST_PROXY before putting a proxy on it in front)" : "required"
+  console.log(`[caplayground] node ${process.versions.node} | accounts: ${accounts} | projects: ${projects ?? "browser storage"} | sign-in at this computer: ${atThisComputer}`)
 
   if (mode === "local") {
     const [maj, min] = process.versions.node.split(".").map(Number)

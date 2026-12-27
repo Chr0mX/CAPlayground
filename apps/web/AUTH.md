@@ -21,12 +21,13 @@ Windows paths exactly as written, restart to apply. Real environment variables w
    `start:next` / `dev:next` skip it: no localhost bypass and client IPs log as `unknown` unless `TRUST_PROXY` applies.
 3b. Linux/macOS: `./start-caplayground.sh` (repo root; systemd unit in `scripts/linux/`). Windows: double-click `Start-CAPlayground.bat` (repo root). It runs `scripts/windows/run-from-source.js`: `npm ci` when
    `package-lock.json` changed, a rebuild when the commit changed, then `server.mjs`: HTTPS on `0.0.0.0:3443`, with port 3000 redirecting there. Put any
-   settings in `caplayground.env` first. Opened from that PC you are the local admin; other devices must sign in.
+   settings in `caplayground.env` first. Opened from that PC, a server started this way on Windows makes you the local admin;
+  every other device, and every Linux or macOS install, signs in (see "Signing in at the server itself").
 4. On start, if no admin exists the server creates one named `admin` with a random password and prints it once in the terminal
    (it is stored only as a hash). Use `INITIAL_ADMIN_USER` / `INITIAL_ADMIN_PASSWORD` to choose your own instead, or
    `AUTH_STARTUP_ADMIN=false` to create the owner on the "Get Started" screen. Lost the password? Run `npm run reset-admin` in
    `apps/web` (or `node scripts/reset-admin.mjs [username]`) on the server machine: it sets a new random password, signs that account out
-   everywhere and prints it. Or open the app on the server PC (localhost bypass) and reset it on the Users page.
+   everywhere and prints it. Or, where the localhost bypass is on, open the app on the server PC and reset it on the Users page.
 
 ## Settings precedence
 real environment variable > `caplayground.local.env` > `caplayground.env` > (for the Next.js-managed `apps/web/.env.local`, which is read only for variables none of those set).
@@ -60,6 +61,14 @@ wallpaper again within 30 minutes counts once).
   `last_seen_at` touch at most every 5 min per session). For heavy media use set `AUTH_SESSION_CACHE_SECONDS=5`.
 - Known limit: "Open in Pocket Poster" was removed from the gallery, because that external app cannot send the session cookie.
 
+## Signing in at the server itself
+The localhost bypass makes whoever opens the app on the server itself an admin, without a password. It applies only to a
+loopback connection with a loopback `Host` and no forwarding header. A reverse proxy on the same machine that adds none
+(nginx with nothing but `proxy_pass`) sends exactly that for every visitor, so the bypass is **off by default**.
+- The Windows launcher turns it on, unless `TRUST_PROXY`, `AUTH_ORIGIN` or `AUTH_RP_ID` is set.
+- `AUTH_BYPASS_LOCALHOST=true` or `false` decides it on any system. Leave it off where a proxy runs on the same machine.
+- The server prints which applies when it starts (`sign-in at this computer: ...`).
+
 ## Reverse proxy (nginx)
 ```nginx
 location / {
@@ -76,11 +85,11 @@ location / {
 }
 ```
 With it: `TRUST_PROXY=127.0.0.1,::1`, `AUTH_ORIGIN=https://your.domain`, `AUTH_RP_ID=your.domain`.
-Because the proxy adds forwarding headers, requests through it never get the localhost bypass.
+These headers also mean that requests through the proxy never get the localhost bypass.
 Port 3000 serves a request only when it carries `X-Forwarded-Proto: https` and `TRUST_PROXY` is set; anything else is redirected to the HTTPS port.
 
 ## How to test
-1. Bypass vs proxy: `curl -ki https://localhost:3443/api/auth/me` returns the local admin; `curl -ki -H 'X-Forwarded-For: 1.2.3.4' https://localhost:3443/api/auth/me` returns 401; `curl -i localhost:3000/` returns 307 to the HTTPS port.
+1. Bypass vs proxy: `curl -ki https://localhost:3443/api/auth/me` returns 401, or the local admin where the bypass is on; with `-H 'X-Forwarded-For: 1.2.3.4'` it returns 401 either way; `curl -i localhost:3000/` returns 307 to the HTTPS port.
 2. First run: `/?preview_auth=1` shows Get Started; create the admin; check `/admin/auth-log` for `user_created` + `login_success`.
 3. Password and passkey: sign out (menu), sign in; add passkeys on `/security`, sign in with "Sign in with Passkey".
 4. Seeking: `curl -ks -o /dev/null -D- -H 'Range: bytes=0-99' -b '__Secure-caplayground_session=...' 'https://localhost:3443/api/wallpapers/file?id=<id>'` returns 206 with Content-Range.
