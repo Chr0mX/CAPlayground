@@ -109,7 +109,7 @@ AUTH_RP_ID=wallpapers.example.com
 curl -fsSL https://raw.githubusercontent.com/Chr0mX/CAPlayground/mcp-server/scripts/install.sh | sudo bash -s -- --image ghcr.io/chr0mx/caplayground:mcp-server
 ```
 
-GitHub makes a new package private: until it is set to public (the package's page, **Package settings**, **Change visibility**), the server has to `docker login ghcr.io` to fetch it.
+The package is public, so no sign-in is needed to fetch it. In a fork, check the visibility on the package's page under **Package settings**.
 
 **Without the script,** with Docker and its Compose plugin already installed:
 
