@@ -74,6 +74,7 @@ curl -fsSL https://raw.githubusercontent.com/Chr0mX/CAPlayground/mcp-server/scri
 | `--port`, `--http-port` | `3443`, `3000` | HTTPS port, and the plain port that redirects and hands out the certificate |
 | `--dir`, `--data-dir` | `/opt/caplayground`, `<dir>/data` | Where to install, and where accounts, projects and wallpapers are kept |
 | `--ref` | `mcp-server` | Branch, tag or commit to install |
+| `--image` | build on the server | Use a published image instead, such as `ghcr.io/chr0mx/caplayground:mcp-server` |
 | `--yes` | | Ask no questions |
 | `--uninstall` | | Stop and remove the server; settings and data stay. Add `--purge` to delete them too |
 
@@ -101,6 +102,14 @@ AUTH_RP_ID=wallpapers.example.com
 ```
 
 `CAP_BIND` keeps the ports closed to other machines. `TRUST_PROXY` covers Docker's usual network addresses, which is where the proxy's connections appear to come from.
+
+**Prebuilt image.** The [Docker image workflow](.github/workflows/docker.yml) builds the image for x86-64 and 64-bit ARM, runs each one and publishes it to `ghcr.io/chr0mx/caplayground`: tagged with the branch name and `sha-<commit>` on a push to `main` or `mcp-server`, and as `1.2.3`, `1.2` and `latest` for a tag `v1.2.3`. To install from it without building:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Chr0mX/CAPlayground/mcp-server/scripts/install.sh | sudo bash -s -- --image ghcr.io/chr0mx/caplayground:mcp-server
+```
+
+GitHub makes a new package private: until it is set to public (the package's page, **Package settings**, **Change visibility**), the server has to `docker login ghcr.io` to fetch it.
 
 **Without the script,** with Docker and its Compose plugin already installed:
 
