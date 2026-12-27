@@ -17,12 +17,12 @@ const repo = path.resolve(__dirname, '..', '..');
 const cfgFile = path.join(repo, 'caplayground.env');
 const cfg = require('./../load-config.cjs').loadConfig();
 
-// Node version: Next needs 18.18+; local accounts (the default) use node:sqlite, which needs 22.5+.
+// Node version: Next needs 18.18+; local accounts (the default) use node:sqlite, which needs 22.13+.
 {
   const [maj, min] = process.versions.node.split('.').map(Number);
   const supabase = process.env.AUTH_STORAGE === 'supabase' || (process.env.AUTH_STORAGE !== 'local' && process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
-  if (maj < 18 || (maj === 18 && min < 18) || (!supabase && (maj < 22 || (maj === 22 && min < 5)))) {
-    console.error(`Node.js ${process.versions.node} is too old. Install the current LTS (22.5 or newer) from https://nodejs.org and run this again.`);
+  if (maj < 18 || (maj === 18 && min < 18) || (!supabase && (maj < 22 || (maj === 22 && min < 13)))) {
+    console.error(`Node.js ${process.versions.node} is too old. Install the current LTS (22.13 or newer) from https://nodejs.org and run this again.`);
     process.exit(1);
   }
 }

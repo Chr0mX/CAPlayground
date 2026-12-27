@@ -4,7 +4,7 @@ Thanks for your interest in contributing! This guide helps you get set up and su
 
 ## Getting Set Up
 
-- Node.js 22.5+ (local accounts use `node:sqlite`) and npm
+- Node.js 22.13+ (local accounts use `node:sqlite`) and npm
 - Install deps (in `apps/web`): `npm ci`
 - Run the app: `npm run dev` (it starts `server.mjs`; settings come from `caplayground.env`)
 

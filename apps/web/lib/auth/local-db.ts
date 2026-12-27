@@ -7,7 +7,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js"
  *
  * The auth code talks to a supabase-js client. For local mode that client gets a custom `fetch`, which
  * answers the PostgREST-style requests supabase-js produces from a SQLite file
- * (<data folder>/auth.sqlite, node:sqlite, Node 22.5+). Same code path, same query semantics, no server.
+ * (<data folder>/auth.sqlite, node:sqlite, Node 22.13+). Same code path, same query semantics, no server.
  */
 
 const SCHEMA = `
@@ -135,7 +135,7 @@ export function localDbPath(): string {
 function openDb(): Sqlite {
   if (g.__capLocalDb) return g.__capLocalDb
   const mod = (process as any).getBuiltinModule?.("node:sqlite")
-  if (!mod) throw new HttpError(503, "Local accounts need Node.js 22.5 or newer (node:sqlite). Update Node.js, or configure Supabase instead.")
+  if (!mod) throw new HttpError(503, "Local accounts need Node.js 22.13 or newer (node:sqlite). Update Node.js, or configure Supabase instead.")
   const file = localDbPath()
   mkdirSync(path.dirname(file), { recursive: true })
   const db = new mod.DatabaseSync(file) as Sqlite

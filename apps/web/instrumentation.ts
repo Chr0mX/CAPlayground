@@ -14,8 +14,8 @@ export async function register() {
 
   if (mode === "local") {
     const [maj, min] = process.versions.node.split(".").map(Number)
-    if (maj < 22 || (maj === 22 && min < 5)) {
-      console.error(`[caplayground] Local accounts need Node.js 22.5 or newer (this is ${process.versions.node}). Update Node.js, or configure Supabase.`)
+    if (maj < 22 || (maj === 22 && min < 13)) {
+      console.error(`[caplayground] Local accounts need Node.js 22.13 or newer (this is ${process.versions.node}). Update Node.js, or configure Supabase.`)
       return
     }
   }

@@ -6,7 +6,7 @@ It speaks MCP over stdio and works directly on the data folder, so it runs on th
 
 ## Set up
 
-Node.js 22.5 or newer. From the repository root:
+Node.js 22.13 or newer. From the repository root:
 
 ```bash
 npm --prefix apps/web install

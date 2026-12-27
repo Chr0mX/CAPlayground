@@ -84,7 +84,7 @@ if (useSupabase) {
   }
 } else {
   const sqlite = process.getBuiltinModule?.("node:sqlite")
-  if (!sqlite) fail("local accounts need Node.js 22.5 or newer (node:sqlite).")
+  if (!sqlite) fail("local accounts need Node.js 22.13 or newer (node:sqlite).")
   const dir = process.env.CAPLAYGROUND_DIR && process.env.CAPLAYGROUND_DIR.toLowerCase() !== "browser" ? process.env.CAPLAYGROUND_DIR : path.join(root, "projects-data")
   const file = path.resolve(dbArg || process.env.AUTH_DB_PATH || path.join(dir, "auth.sqlite"))
   if (!existsSync(file)) fail(`no account database at ${file}\nStart the server once so it is created, or point to it with --db <path>.`)
