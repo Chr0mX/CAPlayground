@@ -11,11 +11,15 @@
 // The app is served over HTTPS only (port 3443; HTTPS_PORT changes it), with a certificate made on first start: see
 // server-tls.mjs. The plain HTTP port (PORT, 3000) redirects there, apart from the certificate itself, which another
 // device has to fetch before it can trust this server, and requests from a reverse proxy that ends TLS itself.
+//
+// In a container: PUBLIC_HTTPS_PORT / PUBLIC_HTTP_PORT are the ports as published, CAP_TLS_NAMES the names and addresses
+// of the host, and CAP_CERT_DIR a folder that outlives the container.
 import { createServer } from "node:http"
 import { createServer as createSecureServer } from "node:https"
 import { randomBytes } from "node:crypto"
 import { createRequire } from "node:module"
-import { existsSync } from "node:fs"
+import { accessSync, constants, existsSync, mkdirSync } from "node:fs"
+import path from "node:path"
 import { fileURLToPath } from "node:url"
 import next from "next"
 
@@ -35,6 +39,19 @@ if (existsSync(loader) && !process.env.PROJECTS_DIR) {
   if (process.env.CAPLAYGROUND_DIR.toLowerCase() === "browser") {
     delete process.env.CAPLAYGROUND_DIR
     process.env.AUTH_DB_PATH ||= `${fallback}/auth.sqlite`
+  }
+}
+
+// A data folder this user cannot write (a folder of root's mounted into a container) leaves a server that starts and
+// then cannot sign anyone in: stop here, with the reason.
+if (process.env.CAPLAYGROUND_DIR) {
+  try {
+    mkdirSync(process.env.CAPLAYGROUND_DIR, { recursive: true })
+    accessSync(process.env.CAPLAYGROUND_DIR, constants.W_OK)
+  } catch (error) {
+    console.error(`> Cannot start: the data folder ${process.env.CAPLAYGROUND_DIR} cannot be written (${error.code || error.message}).`)
+    console.error(`  Give it to the user this server runs as, id ${process.getuid?.() ?? "?"}. With Docker: sudo chown -R 1000:1000 <the folder mounted at /data>`)
+    process.exit(1)
   }
 }
 
@@ -83,14 +100,18 @@ function httpsPort() {
   return value
 }
 const securePort = httpsPort()
+// Behind a published or forwarded port, the address bar needs the outside number, not the one listened on here.
+const publicSecurePort = Number.parseInt(process.env.PUBLIC_HTTPS_PORT || "", 10) || securePort
+const publicPort = Number.parseInt(process.env.PUBLIC_HTTP_PORT || "", 10) || port
 
 // Without a certificate there is nothing to serve: falling back to plain HTTP is exactly what must not happen.
-const certificateDir = fileURLToPath(new URL("../../certs", import.meta.url))
-let tls, lanAddresses
+const certificateDir = process.env.CAP_CERT_DIR ? path.resolve(process.env.CAP_CERT_DIR) : fileURLToPath(new URL("../../certs", import.meta.url))
+let tls, lanAddresses, names
 try {
   const module = await import("./server-tls.mjs")
   lanAddresses = module.lanAddresses
-  tls = await module.ensureCertificate(certificateDir)
+  names = module.parseNames(process.env.CAP_TLS_NAMES)
+  tls = await module.ensureCertificate(certificateDir, { names })
 } catch (error) {
   fail(`the HTTPS certificate could not be made (${error.message})`)
 }
@@ -127,8 +148,8 @@ function redirectToHttps(req, res) {
     res.writeHead(400).end()
     return
   }
-  const path = req.url.startsWith("/") ? req.url : "/"
-  res.writeHead(307, { Location: `https://${host}:${securePort}${path}`, "Cache-Control": "no-store" }).end()
+  const target = req.url.startsWith("/") ? req.url : "/"
+  res.writeHead(307, { Location: `https://${host}:${publicSecurePort}${target}`, "Cache-Control": "no-store" }).end()
 }
 
 function serve(req, res) {
@@ -160,14 +181,26 @@ plain.on("error", (error) => fail(`cannot listen on port ${port} (${error.code |
 secure.listen(securePort, hostname, () => {
   plain.listen(port, hostname, () => {
     if (tls.made) console.log(`> HTTPS: made a new certificate in ${certificateDir} (${tls.made})`)
-    console.log(`> CAPlayground ready (${dev ? "development" : "production"}), HTTPS only; http port ${port} redirects`)
-    console.log(`> HTTPS: https://127.0.0.1:${securePort}`)
-    const addresses = lanAddresses().main
-    for (const ip of addresses) console.log(`> HTTPS: https://${ip}:${securePort}`)
+    console.log(`> CAPlayground ready (${dev ? "development" : "production"}), HTTPS only; http port ${publicPort} redirects`)
+    // In a container the addresses seen here are its own, which nobody outside can use.
+    if (!names.length) console.log(`> HTTPS: https://127.0.0.1:${publicSecurePort}`)
+    const addresses = (names.length ? names : lanAddresses().main).map((a) => (a.includes(":") ? `[${a}]` : a))
+    for (const a of addresses) console.log(`> HTTPS: https://${a}:${publicSecurePort}`)
     if (addresses.length) {
-      console.log(`> To trust it on a phone or another computer, open http://${addresses[0]}:${port}/ca.crt there and install it`)
+      console.log(`> To trust it on a phone or another computer, open http://${addresses[0]}:${publicPort}/ca.crt there and install it`)
       console.log(`  iPhone: Allow, then Settings > Profile Downloaded > Install, then Settings > General > About >`)
       console.log(`  Certificate Trust Settings and switch it on. Fingerprint (SHA-256): ${tls.fingerprint}`)
     }
   })
 })
+
+// Docker and systemd stop a server with SIGTERM: let what is being sent or received finish, but not for long.
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.once(signal, () => {
+    let open = 2
+    const closed = () => --open || process.exit(0)
+    secure.close(closed)
+    plain.close(closed)
+    setTimeout(() => process.exit(0), 5000).unref()
+  })
+}

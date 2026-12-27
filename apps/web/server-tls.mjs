@@ -2,7 +2,8 @@
 // crypto.randomUUID only over HTTPS or on localhost, so a phone on http://192.168.x.x does without.
 //
 // On first start, and whenever it is missing, about to run out or no longer names this computer's address, a
-// certificate is made in <repo>/certs:
+// certificate is made in <repo>/certs (CAP_CERT_DIR). CAP_TLS_NAMES, for a server that cannot see the addresses people
+// reach it by (in a container), lists those names and addresses instead:
 //   ca.crt       what a phone or another computer installs to trust this server (self-signed, not secret)
 //   server.crt   the server's certificate, signed by it
 //   server.key   the server's private key
@@ -12,6 +13,7 @@ import "reflect-metadata"
 import * as x509 from "@peculiar/x509"
 import { createPrivateKey, KeyObject, randomBytes, webcrypto, X509Certificate } from "node:crypto"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { isIP } from "node:net"
 import os from "node:os"
 import path from "node:path"
 
@@ -40,10 +42,25 @@ export function lanAddresses(interfaces = os.networkInterfaces()) {
   return { all, main }
 }
 
-function altNames(addresses, hostname) {
-  const host = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/i.test(hostname) ? hostname.toLowerCase() : ""
-  const dns = new Set(["localhost", host, host && !host.includes(".") ? `${host}.local` : ""].filter(Boolean))
-  const ips = new Set(["127.0.0.1", "::1", ...addresses])
+const HOST_NAME = /^[a-z0-9-]+(\.[a-z0-9-]+)*$/i
+
+/** "a.lan, 192.168.1.20" as a list, without what cannot go into a certificate. */
+export function parseNames(setting) {
+  return (setting || "")
+    .split(",")
+    .map((name) => name.trim().replace(/^\[(.*)\]$/, "$1").toLowerCase())
+    .filter((name) => {
+      if (!name) return false
+      const usable = isIP(name) !== 0 || HOST_NAME.test(name)
+      if (!usable) console.warn(`> HTTPS: "${name}" in CAP_TLS_NAMES is not a host name or address; left out`)
+      return usable
+    })
+}
+
+function altNames(addresses, hostname, names) {
+  const host = !isIP(hostname) && HOST_NAME.test(hostname) ? hostname.toLowerCase() : ""
+  const dns = new Set(["localhost", host, host && !host.includes(".") ? `${host}.local` : "", ...names.filter((n) => !isIP(n))].filter(Boolean))
+  const ips = new Set(["127.0.0.1", "::1", ...addresses, ...names.filter((n) => isIP(n))])
   return [...[...dns].map((value) => ({ type: "dns", value })), ...[...ips].map((value) => ({ type: "ip", value }))]
 }
 
@@ -54,7 +71,7 @@ function serial() {
   return bytes.toString("hex")
 }
 
-async function make(dir, addresses, hostname) {
+async function make(dir, addresses, hostname, names) {
   const signer = await webcrypto.subtle.generateKey(ALGORITHM, false, ["sign", "verify"])
   const server = await webcrypto.subtle.generateKey(ALGORITHM, true, ["sign", "verify"])
   const notBefore = new Date(Date.now() - DAY) // a phone with a slightly slow clock
@@ -85,7 +102,7 @@ async function make(dir, addresses, hostname) {
       new x509.BasicConstraintsExtension(false, undefined, true),
       new x509.KeyUsagesExtension(x509.KeyUsageFlags.digitalSignature, true),
       new x509.ExtendedKeyUsageExtension([x509.ExtendedKeyUsage.serverAuth]),
-      new x509.SubjectAlternativeNameExtension(altNames(addresses, hostname)),
+      new x509.SubjectAlternativeNameExtension(altNames(addresses, hostname, names)),
       await x509.SubjectKeyIdentifierExtension.create(server.publicKey),
       await x509.AuthorityKeyIdentifierExtension.create(signer.publicKey),
     ],
@@ -107,7 +124,7 @@ function read(dir) {
 }
 
 /** Why the certificate in `dir` cannot be used, or null when it can. */
-function problem(files, addresses) {
+function problem(files, addresses, names) {
   if (!files) return "there was none"
   try {
     const leaf = new X509Certificate(files.cert)
@@ -116,7 +133,9 @@ function problem(files, addresses) {
     if (new Date(leaf.validFrom).getTime() > Date.now()) return "it was not valid yet (was the clock wrong?)"
     if (new Date(leaf.validTo).getTime() - Date.now() < RENEW_DAYS * DAY) return "it was about to run out"
     const missing = addresses.filter((ip) => !leaf.checkIP(ip))
-    return missing.length ? `this computer's address is now ${missing.join(", ")}` : null
+    if (missing.length) return `this computer's address is now ${missing.join(", ")}`
+    const unnamed = names.filter((name) => !(isIP(name) ? leaf.checkIP(name) : leaf.checkHost(name)))
+    return unnamed.length ? `it did not name ${unnamed.join(", ")}` : null
   } catch {
     return "it could not be read"
   }
@@ -126,11 +145,11 @@ function problem(files, addresses) {
  * The certificate to serve with, made first if needed. `made` says why a new one was made (null: the old one is
  * still good); `fingerprint` is that of ca.crt, to compare with what a phone shows before trusting it.
  */
-export async function ensureCertificate(dir, { addresses = lanAddresses(), hostname = os.hostname() } = {}) {
-  const made = problem(read(dir), addresses.main)
-  if (made) await make(dir, addresses.all, hostname)
+export async function ensureCertificate(dir, { names = [], addresses = names.length ? { all: [], main: [] } : lanAddresses(), hostname = names[0] || os.hostname() } = {}) {
+  const made = problem(read(dir), addresses.main, names)
+  if (made) await make(dir, addresses.all, hostname, names)
   const files = read(dir)
-  const wrong = problem(files, addresses.main)
+  const wrong = problem(files, addresses.main, names)
   if (wrong) throw new Error(`the new certificate cannot be used: ${wrong}`)
   return {
     key: files.key,
