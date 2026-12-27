@@ -66,12 +66,12 @@ export default function DocsPage() {
 
           <Section id="accounts" title="Accounts & sign-in">
             <ul>
-              <li><strong>First start.</strong> If no admin exists, the server creates one named <code>admin</code> with a random password and prints it once in its terminal window. Sign in with it and change it under <Link href="/security">Account &amp; Security</Link>.</li>
+              <li><strong>First start.</strong> If no admin exists, the server creates one named <code>admin</code> with a random password and prints it once in its terminal window. Sign in with it and change it under <Link href="/security">Account &amp; Security</Link>. A server set up with the Linux installer shows <em>Get Started</em> instead and asks for the setup token the installer printed.</li>
               <li><strong>Creating accounts.</strong> There is no public sign-up. An admin creates accounts on the <Link href="/admin/users">Users</Link> page.</li>
               <li><strong>Passkeys.</strong> Under <Link href="/security">Account &amp; Security</Link> you can add several passkeys with your own names (for example &ldquo;MacBook Touch ID&rdquo;) and remove them again. Then use <em>Sign in with Passkey</em> on the log-in screen.</li>
               <li><strong>On the server PC.</strong> When the server was started with <code>Start-CAPlayground.bat</code>, opening it on that PC (<code>localhost</code>) makes you the local admin without signing in. Elsewhere you sign in as usual. If a reverse proxy runs on the same computer, set <code>TRUST_PROXY</code> or <code>AUTH_ORIGIN</code>, which switches this off.</li>
               <li><strong>Signed-in devices.</strong> <Link href="/security">Account &amp; Security</Link> lists every device you are signed in on and can sign any of them out. Sessions stay alive while you use them and end after 30 days at most.</li>
-              <li><strong>Lost admin password.</strong> On the server machine run <code>npm run reset-admin</code> in <code>apps/web</code> (it prints a new password), or, where the server PC is signed in automatically, open the app there and reset it on the <Link href="/admin/users">Users</Link> page.</li>
+              <li><strong>Lost admin password.</strong> On the server machine run <code>npm run reset-admin</code> in <code>apps/web</code> (it prints a new password; with the Linux installer, run <code>sudo docker compose exec caplayground node /app/scripts/reset-admin.mjs</code> in <code>/opt/caplayground</code>), or, where the server PC is signed in automatically, open the app there and reset it on the <Link href="/admin/users">Users</Link> page.</li>
             </ul>
           </Section>
 
@@ -148,14 +148,14 @@ export default function DocsPage() {
           </Section>
 
           <Section id="proxy" title="Behind a reverse proxy">
-            <p>Set <code>TRUST_PROXY</code> to the proxy&rsquo;s address, <code>AUTH_ORIGIN</code> to the public URL and <code>AUTH_RP_ID</code> to its host name so passkeys and secure cookies work. Forward <code>Host</code>, <code>X-Forwarded-For</code> and <code>X-Forwarded-Proto</code>, and turn proxy buffering off so file downloads and seeking stay fast. Requests through a proxy always need a sign-in. A complete example is in <code>apps/web/AUTH.md</code> in the repository.</p>
+            <p>Set <code>TRUST_PROXY</code> to the proxy&rsquo;s address, <code>AUTH_ORIGIN</code> to the public URL and <code>AUTH_RP_ID</code> to its host name so passkeys and secure cookies work. Forward <code>Host</code>, <code>X-Forwarded-For</code> and <code>X-Forwarded-Proto</code>, and turn proxy buffering off so file downloads and seeking stay fast, and allow large uploads (in nginx, <code>client_max_body_size</code>). Requests that carry the proxy&rsquo;s forwarding headers always need a sign-in. A complete example is in <code>apps/web/AUTH.md</code> in the repository.</p>
           </Section>
 
           <Section id="troubleshooting" title="Troubleshooting">
             <ul>
               <li><strong>No admin password in the terminal.</strong> It is printed only when the first admin is created. If an admin already exists, reset it from the server PC on the Users page.</li>
               <li><strong>Projects missing.</strong> Check the <em>Data folder</em> line in the server&rsquo;s terminal. Projects in browser storage belong to the exact address you used (<code>localhost</code>, <code>127.0.0.1</code> and the LAN address each have their own).</li>
-              <li><strong>&ldquo;Local accounts need Node.js 22.5 or newer&rdquo;.</strong> Update Node.js.</li>
+              <li><strong>&ldquo;Local accounts need Node.js 22.13 or newer&rdquo;.</strong> Update Node.js.</li>
               <li><strong>Port already in use.</strong> Change <code>PORT</code> in <code>caplayground.env</code>.</li>
             </ul>
           </Section>

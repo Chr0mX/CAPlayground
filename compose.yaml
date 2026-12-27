@@ -1,0 +1,30 @@
+# CAPlayground with Docker Compose. scripts/install.sh sets this up for you; to do it by hand, from the repository:
+#
+#   printf 'CAP_TLS_NAMES=192.168.1.20\nAUTH_STARTUP_ADMIN=false\nAUTH_SETUP_TOKEN=%s\n' "$(openssl rand -hex 24)" > .env
+#   mkdir -p data && sudo chown 1000:1000 data
+#   docker compose up -d --build
+#
+# CAP_TLS_NAMES is the address (or names, comma separated) people use to reach this machine. The setup token in .env is
+# asked for once, when the first account is created.
+services:
+  caplayground:
+    image: ${CAP_IMAGE:-caplayground:local}
+    build:
+      context: ${CAP_SOURCE_DIR:-.}
+      network: ${CAP_BUILD_NETWORK:-default}
+      args:
+        NODE_IMAGE: ${CAP_NODE_IMAGE:-node:22-bookworm-slim}
+    init: true
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      CAP_TLS_NAMES: ${CAP_TLS_NAMES:-}
+      PUBLIC_HTTPS_PORT: ${CAP_PORT:-3443}
+      PUBLIC_HTTP_PORT: ${CAP_HTTP_PORT:-3000}
+    ports:
+      # HTTPS, and a plain port that redirects there and hands out the certificate.
+      - "${CAP_BIND:-0.0.0.0}:${CAP_PORT:-3443}:3443"
+      - "${CAP_BIND:-0.0.0.0}:${CAP_HTTP_PORT:-3000}:3000"
+    volumes:
+      # Everything that must survive: accounts, projects, imports (drop wallpapers there) and the certificate.
+      - ${CAP_DATA_DIR:-./data}:/data

@@ -47,6 +47,9 @@ caplayground.local.env
 # server-side data folder: projects, imports, user imports and the accounts database, everything inside it
 projects-data/
 **/projects-data/
+# the data and upgrade backups of a Docker Compose setup run from the repository
+/data/
+/backups/
 project-data/
 **/project-data/
 # test artifacts and local databases (password hashes, sessions): never commit

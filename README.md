@@ -29,14 +29,97 @@ It is based on the open-source [CAPlayground](https://github.com/CAPlayground/CA
 
 ### Prerequisites
 
-- Node.js 22.5 or newer (accounts are stored in a local SQLite file via `node:sqlite`)
+- Node.js 22.13 or newer (accounts are stored in a local SQLite file via `node:sqlite`)
 - npm (comes with Node). Bun also works for development, but `package-lock.json` is the lockfile the Windows launcher installs from.
 
 ### Windows: one click
 
 Double-click `Start-CAPlayground.bat`. It installs dependencies, builds when the code changed, and starts the server. It does not open a browser: go to `https://127.0.0.1:3443` (see HTTPS below).
 
-### Linux server
+### Linux server: one command
+
+For a Debian or Ubuntu server, x86-64 or 64-bit ARM. The installer runs CAPlayground in Docker (installing Docker first if it is missing), builds the image and starts it.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Chr0mX/CAPlayground/mcp-server/scripts/install.sh | sudo bash
+```
+
+It runs as root, so to read it before running it:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Chr0mX/CAPlayground/mcp-server/scripts/install.sh -o install.sh
+```
+
+```bash
+less install.sh && sudo bash install.sh
+```
+
+**Needs:** 1 GB of memory, 5 GB of free disk, ports `3443` and `3000`, and internet access while installing.
+
+**When it finishes** it prints the address, a setup token and where everything is:
+
+1. Open the `https://` address. The browser warns until the device trusts the certificate (see [HTTPS](#https)).
+2. Choose **Get Started**, enter the setup token and create your admin account.
+3. Put `.tendies` or zipped `.ca` files in `/opt/caplayground/data/imports` for the gallery's Local tab.
+
+**Options** go after `bash -s --`, for example on a cloud server, where the address it detects is usually a private one:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Chr0mX/CAPlayground/mcp-server/scripts/install.sh | sudo bash -s -- --host 203.0.113.7,wallpapers.example.com --port 8443
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--host` | detected address and name | Addresses or names people use; the certificate is made for them |
+| `--port`, `--http-port` | `3443`, `3000` | HTTPS port, and the plain port that redirects and hands out the certificate |
+| `--dir`, `--data-dir` | `/opt/caplayground`, `<dir>/data` | Where to install, and where accounts, projects and wallpapers are kept |
+| `--ref` | `mcp-server` | Branch, tag or commit to install |
+| `--yes` | | Ask no questions |
+| `--uninstall` | | Stop and remove the server; settings and data stay. Add `--purge` to delete them too |
+
+`sudo bash install.sh --help` lists the rest.
+
+**Day to day**, in `/opt/caplayground`:
+
+| To | Do this |
+|---|---|
+| See the state and the log | `sudo docker compose ps`, `sudo docker compose logs -f` |
+| Change a setting | Edit `.env`, then `sudo docker compose up -d` |
+| Update | Run the installer again. It keeps settings and data, backs the data up first and goes back if the new version does not start |
+| Back up | `sudo docker compose stop && sudo tar -czf ~/caplayground-backup.tar.gz data .env && sudo docker compose start` |
+| Reset the admin password | `sudo docker compose exec caplayground node /app/scripts/reset-admin.mjs` |
+
+Backups hold the accounts and the certificate's private key, so keep them private.
+
+**On a domain, behind a reverse proxy on the same server,** add these to `/opt/caplayground/.env`, run `sudo docker compose up -d`, and point the proxy at `http://127.0.0.1:3000` with the headers in [`apps/web/AUTH.md`](apps/web/AUTH.md):
+
+```
+CAP_BIND=127.0.0.1
+TRUST_PROXY=172.16.0.0/12
+AUTH_ORIGIN=https://wallpapers.example.com
+AUTH_RP_ID=wallpapers.example.com
+```
+
+`CAP_BIND` keeps the ports closed to other machines. `TRUST_PROXY` covers Docker's usual network addresses, which is where the proxy's connections appear to come from.
+
+**Without the script,** with Docker and its Compose plugin already installed:
+
+```bash
+git clone -b mcp-server https://github.com/Chr0mX/CAPlayground.git
+```
+
+```bash
+cd CAPlayground
+printf 'CAP_TLS_NAMES=192.168.1.20\nAUTH_STARTUP_ADMIN=false\nAUTH_SETUP_TOKEN=%s\n' "$(openssl rand -hex 24)" > .env
+mkdir -p data && sudo chown 1000:1000 data
+sudo docker compose up -d --build
+```
+
+Use your server's address for `CAP_TLS_NAMES`, and read the setup token from `.env`.
+
+The Docker setup does not include the optional Supabase cloud features or the MCP server.
+
+### Linux server without Docker
 
 ```bash
 ./start-caplayground.sh
@@ -58,7 +141,7 @@ Open https://localhost:3443. `npm run start` and `npm run dev` run `server.mjs`,
 
 ### HTTPS
 
-The server is only served over HTTPS, port `3443`, with a self-signed certificate that it makes in `certs/` on first start, and again if the files are missing or damaged, the computer gets a new address or the certificate is within 30 days of running out. Port `3000` only redirects there (and hands out the certificate). If the certificate cannot be made or the port is taken, the server does not start.
+The server is only served over HTTPS, port `3443`, with a self-signed certificate that it makes in `certs/` on first start, and again if the files are missing or damaged, the computer gets a new address or the certificate is within 30 days of running out. Port `3000` only redirects there (and hands out the certificate). If the certificate cannot be made or the port is taken, the server does not start. With Docker the certificate is in `data/certs` and is made for the names in `CAP_TLS_NAMES`.
 
 ```
 > HTTPS: https://127.0.0.1:3443
@@ -93,7 +176,7 @@ Notes:
 
 ### First start
 
-- If no admin exists yet, the server creates one named `admin` with a random password and prints it **once** in the terminal window. Keep that window visible on the first run.
+- If no admin exists yet, the server creates one named `admin` with a random password and prints it **once** in the terminal window. Keep that window visible on the first run. (The Docker installer does not: it gives you a setup token for the Get Started screen instead.)
 - Started with `Start-CAPlayground.bat` and opened on that PC (`https://localhost:3443`), you are signed in as the local admin without a password. Every other device has to log in, as does the same PC by its network address, and every Linux or macOS install. `AUTH_BYPASS_LOCALHOST=true` or `false` in `caplayground.local.env` overrides this. Keep it off where a reverse proxy runs on the same computer; setting `TRUST_PROXY` or `AUTH_ORIGIN` for the proxy switches the Windows default off.
 - Admins create further accounts on the **Users** page; there is no public sign-up. To choose the first admin's login yourself, set `INITIAL_ADMIN_USER` and `INITIAL_ADMIN_PASSWORD` in `caplayground.local.env`, or set `AUTH_STARTUP_ADMIN=false` to create the owner on the Get Started screen instead.
 - Lost the admin password? On the server machine run `npm run reset-admin` in `apps/web` (or `node scripts/reset-admin.mjs [username]`). It prints a new password and signs that account out everywhere.
@@ -146,7 +229,7 @@ Instead of the local database you can store accounts in a Supabase project: set 
 
 ### Troubleshooting
 
-- **"Local accounts need Node.js 22.5 or newer"**: update Node.js.
+- **"Local accounts need Node.js 22.13 or newer"**: update Node.js.
 - **No admin password in the terminal**: it is only printed when the first admin is created. Use `npm run reset-admin`.
 - **Projects missing**: check the `Data folder:` line the launcher prints. Projects kept in browser storage belong to the exact address you used (`localhost`, `127.0.0.1` and the network address each have their own).
 - **Login works but you are sent back to the start page**: behind a proxy, set `TRUST_PROXY` and `AUTH_ORIGIN`; the server terminal explains any rejected request.

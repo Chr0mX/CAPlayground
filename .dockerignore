@@ -1,0 +1,16 @@
+# Keep secrets, local data and build output out of the image and the build context.
+.git
+.github
+**/node_modules
+**/.next
+**/.env*
+caplayground.local.env
+certs
+**/auth-data
+**/*.sqlite*
+projects-data
+project-data
+data
+backups
+dist
+**/*.tsbuildinfo

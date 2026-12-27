@@ -1,7 +1,7 @@
 # Local authentication, groups and download permissions
 
 Everything except `/welcome`, `/tos`, `/privacy`, static assets and the public auth endpoints requires a session.
-Accounts are stored in a **local SQLite file** (`auth.sqlite` in the data folder; needs Node 22.5+) with nothing to set up. To use
+Accounts are stored in a **local SQLite file** (`auth.sqlite` in the data folder; needs Node 22.13+) with nothing to set up. To use
 **Supabase** instead, set `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` and apply
 `supabase/migrations/20261221000000_local_auth.sql` and `20261222000000_download_stats.sql` (their tables have RLS on with no
 policies, so the anon key cannot read them).
@@ -82,9 +82,12 @@ location / {
     proxy_buffering off;          # stream files, keep Range/206 snappy
     proxy_request_buffering off;
     proxy_read_timeout 3600s;
+    client_max_body_size 256m;    # wallpapers; nginx refuses anything over 1 MB by default (PROJECT_MAX_FILE_MB)
 }
 ```
 With it: `TRUST_PROXY=127.0.0.1,::1`, `AUTH_ORIGIN=https://your.domain`, `AUTH_RP_ID=your.domain`.
+With the Docker install the proxy's connections reach the server from Docker's network, not from loopback: use
+`TRUST_PROXY=172.16.0.0/12` and `CAP_BIND=127.0.0.1` (see "Linux server: one command" in the README).
 These headers also mean that requests through the proxy never get the localhost bypass.
 Port 3000 serves a request only when it carries `X-Forwarded-Proto: https` and `TRUST_PROXY` is set; anything else is redirected to the HTTPS port.
 
