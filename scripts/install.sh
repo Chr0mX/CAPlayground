@@ -380,12 +380,15 @@ install_or_upgrade() {
 
   fetch_source
   # What was running, to go back to if the new version does not come up. The marker says "ok" once a version has run.
-  local had_previous=0
+  local had_previous=0 old_image
+  old_image="$(get_env CAP_IMAGE)"
+  old_image="${old_image:-caplayground:local}"
   if [[ "$(cat "$DIR/$MARKER")" == ok && -d "$DIR/src" ]]; then
     had_previous=1
     cp -p -- "$DIR/.env" "$TMP/env.previous"
     cp -p -- "$DIR/compose.yaml" "$TMP/compose.previous"
-    docker tag caplayground:local caplayground:previous 2>/dev/null || true
+    # A tag can move to the new version when it is pulled or built, so the running image gets a second name.
+    docker tag "$old_image" caplayground:previous 2>/dev/null || true
   fi
   rm -rf -- "$DIR/src.old"
   [[ ! -d "$DIR/src" ]] || mv -- "$DIR/src" "$DIR/src.old"
@@ -420,7 +423,8 @@ install_or_upgrade() {
     step "The new version did not come up: going back"
     compose down || true
     put_back_files
-    [[ -n "$(get_env CAP_IMAGE)" ]] || docker tag caplayground:previous caplayground:local
+    # An image named by digest cannot move; any other name is pointed back at what ran before.
+    [[ "$old_image" == *@* ]] || docker tag caplayground:previous "$old_image"
     restore_data "$DATA_DIR"
     compose up -d --no-build && wait_healthy && die "upgrade failed; the previous version is running again with the data from before the upgrade."
     die "upgrade failed, and the previous version did not come back. The data from before it is in $BACKUP."
