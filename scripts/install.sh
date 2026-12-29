@@ -536,7 +536,7 @@ report() {
   say "Data            $DATA_DIR"
   say "Logs            cd $DIR && docker compose logs -f"
   say "Upgrade         run this installer again"
-  say "Reset password  cd $DIR && docker compose exec caplayground node /app/scripts/reset-admin.mjs"
+  say "Reset password  cd $DIR && docker compose exec caplayground reset-admin"
   say "Uninstall       run this installer with --uninstall"
   say "Allow ports $port and $http_port through this machine's firewall if other devices cannot connect."
 }

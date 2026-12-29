@@ -55,6 +55,19 @@ if (process.env.CAPLAYGROUND_DIR) {
   }
 }
 
+// Make the data folder's sub-folders at once, so that files can be put into imports/ before anyone has signed in.
+if (process.env.CAPLAYGROUND_DIR || process.env.PROJECTS_DIR) {
+  const projects = process.env.PROJECTS_DIR || path.join(process.env.CAPLAYGROUND_DIR, "projects")
+  const data = process.env.CAPLAYGROUND_DIR || path.dirname(path.resolve(projects))
+  for (const folder of [projects, process.env.IMPORTS_DIR || path.join(data, "imports"), path.join(data, "user imports")]) {
+    try {
+      mkdirSync(folder, { recursive: true })
+    } catch (error) {
+      console.warn(`> Cannot make ${folder} (${error.code || error.message})`)
+    }
+  }
+}
+
 const dev = process.argv.includes("--dev") || process.env.NODE_ENV === "development"
 const hostname = process.env.HOST || "0.0.0.0"
 const port = Number.parseInt(process.env.PORT || "3000", 10)

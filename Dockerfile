@@ -25,6 +25,8 @@ COPY --from=build /app/apps/web/public ./public
 COPY --from=build /app/apps/web/node_modules ./node_modules
 COPY --from=build /app/apps/web/.next ./.next
 RUN mkdir -p /data .next/cache && chown node:node /data .next/cache
+# "reset-admin" in the container's terminal: prints a new password for the admin account.
+RUN printf '#!/bin/sh\nexec node /app/scripts/reset-admin.mjs "$@"\n' >/usr/local/bin/reset-admin && chmod 755 /usr/local/bin/reset-admin
 USER node
 EXPOSE 3000 3443
 # Healthy means the account database answers, not only that the port does.

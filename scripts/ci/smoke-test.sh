@@ -67,6 +67,11 @@ csrf="$(sed -n 's/.*"csrfToken":"\([^"]*\)".*/\1/p' <<<"$reply")"
 [[ -n "$csrf" ]] || fail "could not create the first account: $reply"
 pass "first account created with the setup token"
 
+for folder in projects imports "user imports"; do
+  docker exec "$name" test -d "/data/$folder" || fail "/data/$folder was not made"
+done
+pass "the data folders exist"
+
 json+=(-H "X-CSRF-Token: $csrf")
 [[ "$(code "${json[@]}" -d '{"id":"1","name":"Smoke","width":390,"height":844}' "$base/api/store/projects")" == 201 ]] || fail "could not create a project"
 [[ "$(code -X PUT "${json[@]}" --data-binary 'kept' "$base/api/store/projects/1/file?path=Smoke.ca/note.txt")" == 200 ]] || fail "could not save a file"
@@ -77,6 +82,12 @@ pass "projects are saved and read back"
 # The native image library, which differs per processor.
 docker exec "$name" node -e 'require("sharp")({create:{width:8,height:8,channels:3,background:"#000"}}).webp().toBuffer().catch(()=>process.exit(1))' || fail "sharp does not work"
 pass "image resizing works"
+
+reply="$(docker exec "$name" reset-admin 2>&1)"
+password="$(sed -n 's/^| *password: \([^ ]*\).*/\1/p' <<<"$reply")"
+[[ -n "$password" && "$reply" == *"username: owner"* ]] || fail "reset-admin printed no new password: $reply"
+[[ "$(code -H "Origin: $base" -H 'Content-Type: application/json' -d "{\"username\":\"owner\",\"password\":\"$password\"}" "$base/api/auth/login")" == 200 ]] || fail "the new password does not sign in"
+pass "reset-admin gives a password that signs in"
 
 docker stop "$name" >/dev/null
 status="$(docker inspect -f '{{.State.ExitCode}}' "$name")"

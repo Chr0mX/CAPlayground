@@ -88,7 +88,7 @@ curl -fsSL https://raw.githubusercontent.com/Chr0mX/CAPlayground/main/scripts/in
 | Change a setting | Edit `.env`, then `sudo docker compose up -d` |
 | Update | Run the installer again. It fetches the newest image, keeps settings and data, backs the data up first and goes back if the new version does not start |
 | Back up | `sudo docker compose stop && sudo tar -czf ~/caplayground-backup.tar.gz data .env && sudo docker compose start` |
-| Reset the admin password | `sudo docker compose exec caplayground node /app/scripts/reset-admin.mjs` |
+| Forgot the admin password | `sudo docker compose exec caplayground reset-admin` prints the username and a new password (the old one cannot be shown: only a hash is stored). In the container's own terminal, or with `docker exec -it <container> reset-admin`, it is the same command |
 
 Backups hold the accounts and the certificate's private key, so keep them private.
 
